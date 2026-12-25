@@ -1201,6 +1201,16 @@ def create_api_app():
                     WHERE p.username LIKE ? COLLATE NOCASE
                     ORDER BY p.updated_at DESC LIMIT 50
                 """, (q + "%",)).fetchall()
+                # If no username starts with the query, allow matching inside it too.
+                # This preserves the fast indexed prefix search for the common case.
+                if not rows:
+                    rows = connection.execute("""
+                        SELECT p.user_id, p.username, p.first_name, p.last_name,
+                               CASE WHEN u.user_id IS NULL THEN 0 ELSE 1 END AS has_account
+                        FROM telegram_profiles p LEFT JOIN users u ON u.user_id=p.user_id
+                        WHERE p.username LIKE ? COLLATE NOCASE
+                        ORDER BY p.updated_at DESC LIMIT 50
+                    """, ("%" + q + "%",)).fetchall()
             else:
                 rows = connection.execute("""
                     SELECT p.user_id, p.username, p.first_name, p.last_name,
