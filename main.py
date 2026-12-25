@@ -1121,7 +1121,7 @@ def create_api_app():
                 return jsonify({"error": "plan_not_found_or_inactive"}), 404
 
             existing = connection.execute(
-                "SELECT active, expires_at FROM users WHERE user_id = ?",
+                "SELECT active, plan, expires_at FROM users WHERE user_id = ?",
                 (user["id"],),
             ).fetchone()
             if existing and existing["active"] and existing["expires_at"]:
@@ -1129,7 +1129,9 @@ def create_api_app():
                     current_expiry = datetime.fromisoformat(existing["expires_at"])
                     if current_expiry.tzinfo is None:
                         current_expiry = current_expiry.replace(tzinfo=timezone.utc)
-                    if current_expiry > now:
+                    # Allow replacing the free trial, but don't let a test click
+                    # repeatedly renew an already activated catalogue plan.
+                    if current_expiry > now and existing["plan"] not in ("trial", "free", "promo"):
                         return jsonify({"error": "subscription_already_active"}), 409
                 except ValueError:
                     return jsonify({"error": "subscription_expiry_invalid"}), 409
