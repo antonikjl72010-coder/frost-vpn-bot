@@ -348,15 +348,9 @@ async def help_command(
 
 
 def main():
-    """Initialize storage and start the Telegram webhook."""
+    """Initialize storage and start the Telegram bot."""
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN environment variable is required.")
-
-    host = os.getenv("RENDER_EXTERNAL_HOSTNAME")
-    if not host:
-        raise RuntimeError(
-            "RENDER_EXTERNAL_HOSTNAME environment variable is required."
-        )
 
     init_db()
 
@@ -373,17 +367,8 @@ def main():
         CommandHandler("cancel_subscription", cancel_subscription)
     )
 
-    port = int(os.getenv("PORT", "10000"))
-    webhook_url = f"https://{host}/telegram"
-
-    print("Frost VPN Telegram bot is starting.")
-
-    application.run_webhook(
-        listen="0.0.0.0",
-        port=port,
-        url_path="telegram",
-        webhook_url=webhook_url,
-    )
+    print("Frost VPN Telegram bot is starting (polling).")
+    application.run_polling(drop_pending_updates=False)
 
 
 if __name__ == "__main__":
