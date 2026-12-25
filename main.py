@@ -2588,6 +2588,12 @@ async def moderate_group_message(update: Update, context: ContextTypes.DEFAULT_T
     try:
         member = await context.bot.get_chat_member(chat.id, user.id)
         if member.status in ("administrator", "creator"):
+            promoted = evaluate_admin_promotion(user.id) if chat.id == support_chat_id else None
+            if promoted:
+                try:
+                    await context.bot.send_message(user.id, f"🎉 Автоматическое повышение! Твой новый ранг: {promoted}.")
+                except Exception:
+                    pass
             return
     except Exception as error:
         print(f"Moderation permission check failed: {error}")
