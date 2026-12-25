@@ -2116,7 +2116,6 @@ def main():
         ensure_ticket_claims(c)
 
     application = Application.builder().token(BOT_TOKEN).build()
-    application.add_handler(CallbackQueryHandler(ticket_take, pattern=r"^ticket_take:\\d+$"))
     application.add_handler(CommandHandler("reply", support_reply))
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:"))
