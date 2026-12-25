@@ -1279,7 +1279,7 @@ def create_api_app():
                 return jsonify(error="rate_limited"), 429
             ticket = c.execute("INSERT INTO support_tickets(user_id,message,created_at) VALUES(?,?,?)", (user["id"], message, now)).lastrowid
         try:
-            payload = {"chat_id": destination, "text": f"❄️ FrostVPN | ПОДДЕРЖКА\n━━━━━━━━━━━━━━\n🆕 Новая заявка #{ticket}\n👤 Пользователь: {user['id']}\n\n💬 {message}\n\n🟠 Требуется администратор"}
+            payload = {"chat_id": destination, "text": f"❄️ FROSTVPN  /  ЦЕНТР ПОДДЕРЖКИ\n╭━━━━━━━━━━━━━━━━━━╮\n   🆕  НОВАЯ ЗАЯВКА  #{ticket}\n╰━━━━━━━━━━━━━━━━━━╯\n\n👤  Пользователь: {user['id']}\n\n💬  Сообщение:\n{message}\n\n🟠  Статус: ожидает администратора\n🔔  Требуется ответ команды"}
             req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
             with urlopen(req, timeout=12) as response:
                 if not json.loads(response.read()).get("ok"):
@@ -1331,7 +1331,7 @@ def create_api_app():
         destination = os.getenv("FROST_SUPPORT_CHAT_ID") or os.getenv("FROST_OWNER_ID")
         if destination:
             try:
-                payload = {"chat_id": destination, "text": f"❄️ FrostVPN · Поддержка\\n━━━━━━━━━━━━━━\\n🟢 {name} взял тикет #{ticket} и начал работать с ним."}
+                payload = {"chat_id": destination, "text": f"❄️ FROSTVPN  /  ЦЕНТР ПОДДЕРЖКИ\n╭━━━━━━━━━━━━━━━━━━╮\n   🟢  ТИКЕТ В РАБОТЕ  #{ticket}\n╰━━━━━━━━━━━━━━━━━━╯\n\n👨‍💻  Администратор: {name}\n📌  Статус: назначен и приступил к работе."}
                 req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
                 with urlopen(req, timeout=12) as response:
                     if not json.loads(response.read()).get("ok"):
