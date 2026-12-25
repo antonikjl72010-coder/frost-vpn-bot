@@ -400,7 +400,7 @@ def create_api_app():
         response.headers["Access-Control-Allow-Origin"] = (
             "https://antonikjl72010-coder.github.io"
         )
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
         response.headers["Vary"] = "Origin"
         return response
@@ -413,6 +413,84 @@ def create_api_app():
             "status": "ok",
             "service": "Frost VPN API",
             "vpn_server": "not_connected",
+        }), 200
+
+    def admin_authorized():
+        """Check the admin token without exposing it in responses."""
+        configured_token = os.getenv("FROST_ADMIN_TOKEN", "")
+        supplied = request.headers.get("Authorization", "")
+        if not configured_token or not supplied.startswith("Bearer "):
+            return False
+        return hmac.compare_digest(
+            supplied[7:].strip(),
+            configured_token,
+        )
+
+    @api.route("/admin/summary", methods=["GET", "OPTIONS"])
+    def admin_summary():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        if not os.getenv("FROST_ADMIN_TOKEN"):
+            return jsonify({"error": "admin_not_configured"}), 503
+        if not admin_authorized():
+            return jsonify({"error": "unauthorized"}), 401
+
+        with db_connection() as connection:
+            total = connection.execute(
+                "SELECT COUNT(*) AS n FROM users"
+            ).fetchone()["n"]
+            active = connection.execute(
+                "SELECT COUNT(*) AS n FROM users WHERE active = 1"
+            ).fetchone()["n"]
+
+        return jsonify({
+            "total_users": total,
+            "active_test_subscriptions": active,
+            "inactive_test_subscriptions": total - active,
+            "vpn_server": "not_connected",
+            "mode": "read_only_test_admin",
+        }), 200
+
+    @api.route("/admin/users", methods=["GET", "OPTIONS"])
+    def admin_users():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        if not os.getenv("FROST_ADMIN_TOKEN"):
+            return jsonify({"error": "admin_not_configured"}), 503
+        if not admin_authorized():
+            return jsonify({"error": "unauthorized"}), 401
+
+        try:
+            limit = min(max(int(request.args.get("limit", "50")), 1), 100)
+            offset = max(int(request.args.get("offset", "0")), 0)
+        except ValueError:
+            return jsonify({"error": "invalid_pagination"}), 400
+
+        with db_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT user_id, active, plan, started_at, expires_at
+                FROM users
+                ORDER BY started_at DESC, user_id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (limit, offset),
+            ).fetchall()
+
+        return jsonify({
+            "users": [
+                {
+                    "user_id": row["user_id"],
+                    "active": bool(row["active"]),
+                    "plan": row["plan"] or "free",
+                    "started_at": row["started_at"],
+                    "expires_at": row["expires_at"],
+                    "record_type": "test",
+                }
+                for row in rows
+            ],
+            "limit": limit,
+            "offset": offset,
         }), 200
 
     @api.route("/webapp/me", methods=["POST", "OPTIONS"])
