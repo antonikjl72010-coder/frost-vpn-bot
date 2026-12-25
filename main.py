@@ -986,7 +986,7 @@ def create_api_app():
     # from Telegram-signed initData; browser-supplied role names are never trusted.
     def miniapp_actor():
         payload = request.get_json(silent=True) or {}
-        init_data = (payload.get("initData") or request.args.get("initData", "")\n                     or request.headers.get("X-Telegram-Init-Data", ""))
+        init_data = (payload.get("initData") or request.args.get("initData", "") or request.headers.get("X-Telegram-Init-Data", ""))
         user = verify_telegram_init_data(init_data)
         if user is None:
             return None, None
