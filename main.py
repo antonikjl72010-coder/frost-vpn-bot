@@ -1850,6 +1850,64 @@ def create_api_app():
                         "inactive_subscriptions": total-active, "active_promos": promo_count,
                         "vpn_server": "not_connected"}), 200
 
+    @api.route("/webapp/payments", methods=["POST", "OPTIONS"])
+    def webapp_user_payments():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        user = verify_telegram_init_data(body.get("initData", ""))
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+
+        action = str(body.get("action", "list")).strip().lower()
+        now = datetime.now(timezone.utc).isoformat()
+        with db_connection() as connection:
+            if action == "create":
+                plan_code = str(body.get("plan_code", "")).strip().lower()
+                if not plan_code:
+                    return jsonify({"error": "plan_required"}), 400
+                account = connection.execute(
+                    "SELECT user_id FROM users WHERE user_id=?", (user["id"],)
+                ).fetchone()
+                if account is None:
+                    return jsonify({"error": "user_not_found"}), 404
+                plan = connection.execute("""
+                    SELECT code,title,price_rub FROM subscription_plans
+                    WHERE code=? AND active=1
+                """, (plan_code,)).fetchone()
+                if plan is None:
+                    return jsonify({"error": "plan_not_found_or_inactive"}), 404
+                payment_ref = "TEST-" + secrets.token_hex(5).upper()
+                cursor = connection.execute("""
+                    INSERT INTO test_payments
+                        (payment_ref,user_id,plan_code,plan_title,amount_rub,status,mode,created_at,updated_at)
+                    VALUES (?,?,?,?,?,'pending','test_only',?,?)
+                """, (payment_ref,user["id"],plan["code"],plan["title"],
+                      int(plan["price_rub"]),now,now))
+                return jsonify({
+                    "ok": True,
+                    "payment_id": cursor.lastrowid,
+                    "payment_ref": payment_ref,
+                    "plan_title": plan["title"],
+                    "amount_rub": int(plan["price_rub"]),
+                    "status": "pending",
+                    "mode": "test_only",
+                    "payment_message": "test_record_only_no_charge",
+                }), 201
+
+            rows = connection.execute("""
+                SELECT id,payment_ref,plan_code,plan_title,amount_rub,status,
+                       mode,created_at,updated_at
+                FROM test_payments
+                WHERE user_id=?
+                ORDER BY id DESC LIMIT 100
+            """, (user["id"],)).fetchall()
+        return jsonify({
+            "payments": [dict(row) for row in rows],
+            "mode": "test_only",
+            "real_charges": False,
+        }), 200
+
     @api.route("/webapp/admin/payments", methods=["POST", "OPTIONS"])
     def webapp_admin_payments():
         if request.method == "OPTIONS":
