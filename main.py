@@ -136,17 +136,18 @@ async def subscribe(
             (user_id,),
         ).fetchone()
 
-        if row and row["token"]:
-            token = row["token"]
+        if row is not None:
+            token = row["token"] or secrets.token_urlsafe(32)
             connection.execute(
                 """
                 UPDATE users
-                SET active = 1,
+                SET token = ?,
+                    active = 1,
                     plan = 'free',
                     started_at = COALESCE(started_at, ?)
                 WHERE user_id = ?
                 """,
-                (now, user_id),
+                (token, now, user_id),
             )
         else:
             token = secrets.token_urlsafe(32)
