@@ -1883,6 +1883,29 @@ def create_api_app():
                 total = connection.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
         return jsonify({"users": [dict(row) for row in rows], "total": total}), 200
 
+    @api.route("/webapp/admin/users/<int:user_id>", methods=["GET", "OPTIONS"])
+    def webapp_admin_user_detail(user_id):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        with db_connection() as connection:
+            row = connection.execute("""
+                SELECT u.user_id, u.active, u.plan, u.started_at, u.expires_at,
+                       u.quota_gb, u.used_bytes, p.username, p.first_name
+                FROM users u
+                LEFT JOIN telegram_profiles p ON p.user_id=u.user_id
+                WHERE u.user_id=?
+            """, (user_id,)).fetchone()
+        if row is None:
+            return jsonify({"error": "user_not_found"}), 404
+        user = dict(row)
+        user["active"] = bool(user["active"])
+        user["plan"] = user["plan"] or "free"
+        user["record_type"] = "test"
+        return jsonify({"user": user}), 200
+
     @api.route("/webapp/admin/users/<int:user_id>/subscription", methods=["POST", "OPTIONS"])
     def webapp_admin_change_subscription(user_id):
         if request.method == "OPTIONS":
