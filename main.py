@@ -129,6 +129,12 @@ def init_db():
             "last_reset_month": (
                 "ALTER TABLE users ADD COLUMN last_reset_month TEXT"
             ),
+            "bonus_gb": (
+                "ALTER TABLE users ADD COLUMN bonus_gb INTEGER NOT NULL DEFAULT 0"
+            ),
+            "bonus_month": (
+                "ALTER TABLE users ADD COLUMN bonus_month TEXT"
+            ),
         }
 
         for column, statement in migrations.items():
@@ -922,7 +928,7 @@ def create_api_app():
         with db_connection() as connection:
             row = connection.execute(
                 """
-                SELECT active, plan, expires_at, quota_gb, used_bytes
+                SELECT active, plan, expires_at, quota_gb, used_bytes, bonus_gb, bonus_month
                 FROM users WHERE user_id = ?
                 """,
                 (user["id"],),
@@ -944,7 +950,16 @@ def create_api_app():
                     expiry = expiry.replace(tzinfo=timezone.utc)
                 if expiry <= datetime.now(timezone.utc):
                     active = False
-            quota_gb = int(row["quota_gb"] or 30)
+            current_month = datetime.now(timezone.utc).strftime("%Y-%m")
+            bonus_gb = int(row["bonus_gb"] or 0)
+            if row["bonus_month"] != current_month:
+                bonus_gb = 0
+                with db_connection() as connection:
+                    connection.execute(
+                        "UPDATE users SET bonus_gb = 0, bonus_month = ? WHERE user_id = ?",
+                        (current_month, user["id"]),
+                    )
+            quota_gb = int(row["quota_gb"] or 30) + bonus_gb
             used_bytes = int(row["used_bytes"] or 0)
 
         used_gb = round(used_bytes / (1024 ** 3), 2)
@@ -1313,8 +1328,16 @@ def create_api_app():
                 ).fetchone()
                 if not existing or not existing["active"] or not existing["expires_at"]:
                     return jsonify({"error": "bonus_requires_active_subscription"}), 409
+                try:
+                    existing_expiry = datetime.fromisoformat(existing["expires_at"])
+                    if existing_expiry.tzinfo is None:
+                        existing_expiry = existing_expiry.replace(tzinfo=timezone.utc)
+                    if existing_expiry <= now:
+                        return jsonify({"error": "bonus_requires_active_subscription"}), 409
+                except ValueError:
+                    return jsonify({"error": "subscription_expiry_invalid"}), 409
             row = connection.execute(
-                "SELECT active, expires_at, quota_gb FROM users WHERE user_id = ?",
+                "SELECT active, expires_at, quota_gb, bonus_gb, bonus_month FROM users WHERE user_id = ?",
                 (user["id"],),
             ).fetchone()
             expiry_base = now
@@ -1328,17 +1351,22 @@ def create_api_app():
                 except ValueError:
                     return jsonify({"error": "subscription_expiry_invalid"}), 409
             new_expiry = (expiry_base + timedelta(days=int(promo["days"]))).isoformat() if promo["days"] else (row["expires_at"] if row else None)
-            new_quota = int(row["quota_gb"] if row else 30) + int(promo["bonus_gb"])
+            current_month = now.strftime("%Y-%m")
+            existing_bonus = int(row["bonus_gb"] or 0) if row and row["bonus_month"] == current_month else 0
+            new_bonus = existing_bonus + int(promo["bonus_gb"])
+            base_quota = int(row["quota_gb"] if row else 30)
+            new_quota = base_quota + new_bonus
             if row:
                 connection.execute("""
                     UPDATE users SET active = 1, plan = CASE WHEN ? > 0 THEN 'promo' ELSE plan END,
-                        expires_at = ?, quota_gb = ? WHERE user_id = ?
-                """, (int(promo["days"]), new_expiry, new_quota, user["id"]))
+                        expires_at = ?, bonus_gb = ?, bonus_month = ? WHERE user_id = ?
+                """, (int(promo["days"]), new_expiry, new_bonus, current_month, user["id"]))
             else:
                 connection.execute("""
-                    INSERT INTO users (user_id, active, plan, started_at, expires_at, quota_gb, used_bytes)
-                    VALUES (?, 1, 'promo', ?, ?, ?, 0)
-                """, (user["id"], now_text, new_expiry, new_quota))
+                    INSERT INTO users
+                        (user_id, active, plan, started_at, expires_at, quota_gb, used_bytes, bonus_gb, bonus_month)
+                    VALUES (?, 1, 'promo', ?, ?, ?, 0, ?, ?)
+                """, (user["id"], now_text, new_expiry, base_quota, new_bonus, current_month))
             connection.execute(
                 "INSERT INTO promo_redemptions (code, user_id, redeemed_at) VALUES (?, ?, ?)",
                 (code, user["id"], now_text),
