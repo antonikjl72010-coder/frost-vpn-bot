@@ -1,6 +1,11 @@
 """Telegram bot entry point for Frost VPN."""
 
 import os
+import hashlib
+import hmac
+import json
+import time
+from urllib.parse import parse_qsl
 from html import escape
 import secrets
 import sqlite3
@@ -14,6 +19,7 @@ from telegram import (
     WebAppInfo,
 )
 from telegram.constants import ParseMode
+from flask import Flask, jsonify, request
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -347,6 +353,133 @@ async def help_command(
     )
 
 
+
+def verify_telegram_init_data(init_data: str):
+    """Validate Telegram Mini App initData using the bot token."""
+    if not init_data or not BOT_TOKEN:
+        return None
+
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True, strict_parsing=True))
+        received_hash = pairs.pop("hash", None)
+        if not received_hash:
+            return None
+
+        data_check_string = "\n".join(
+            f"{key}={value}" for key, value in sorted(pairs.items())
+        )
+        secret_key = hmac.new(
+            b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256
+        ).digest()
+        expected_hash = hmac.new(
+            secret_key, data_check_string.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+
+        if not hmac.compare_digest(expected_hash, received_hash):
+            return None
+
+        auth_date = int(pairs.get("auth_date", "0"))
+        now = int(time.time())
+        if auth_date > now + 60 or now - auth_date > 86400:
+            return None
+
+        user = json.loads(pairs.get("user", "{}"))
+        if not isinstance(user, dict) or not isinstance(user.get("id"), int):
+            return None
+        return user
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def create_api_app():
+    """Create the HTTP API used by the Frost VPN Mini App."""
+    api = Flask(__name__)
+
+    @api.after_request
+    def add_cors_headers(response):
+        response.headers["Access-Control-Allow-Origin"] = (
+            "https://antonikjl72010-coder.github.io"
+        )
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Vary"] = "Origin"
+        return response
+
+    @api.route("/health", methods=["GET", "OPTIONS"])
+    def health():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        return jsonify({
+            "status": "ok",
+            "service": "Frost VPN API",
+            "vpn_server": "not_connected",
+        }), 200
+
+    @api.route("/webapp/me", methods=["POST", "OPTIONS"])
+    def webapp_me():
+        if request.method == "OPTIONS":
+            return ("", 204)
+
+        body = request.get_json(silent=True) or {}
+        user = verify_telegram_init_data(body.get("initData", ""))
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+
+        with db_connection() as connection:
+            row = connection.execute(
+                """
+                SELECT active, plan, expires_at, quota_gb, used_bytes
+                FROM users WHERE user_id = ?
+                """,
+                (user["id"],),
+            ).fetchone()
+
+        if row is None:
+            active = False
+            plan = "free"
+            expires_at = None
+            quota_gb = 30
+            used_bytes = 0
+        else:
+            active = bool(row["active"])
+            plan = row["plan"] or "free"
+            expires_at = row["expires_at"]
+            quota_gb = int(row["quota_gb"] or 30)
+            used_bytes = int(row["used_bytes"] or 0)
+
+        used_gb = round(used_bytes / (1024 ** 3), 2)
+        remaining_gb = max(0, round(quota_gb - used_gb, 2))
+
+        return jsonify({
+            "user": {
+                "id": user["id"],
+                "first_name": user.get("first_name", ""),
+                "username": user.get("username"),
+            },
+            "active": active,
+            "subscription": {
+                "active": active,
+                "plan": plan,
+                "expires_at": expires_at,
+                "quota_gb": quota_gb,
+                "used_gb": used_gb,
+                "remaining_gb": remaining_gb,
+                "traffic_reset_rule": "30-го числа каждого месяца",
+            },
+            "vpn_server": "not_connected",
+        }), 200
+
+    return api
+
+
+def run_api():
+    """Run the Mini App API alongside Telegram polling."""
+    port = int(os.getenv("PORT", os.getenv("SERVER_PORT", "8080")))
+    api = create_api_app()
+    print(f"Frost VPN API is starting on port {port}.")
+    api.run(host="0.0.0.0", port=port, threaded=True, use_reloader=False)
+
+
 def main():
     """Initialize storage and start the Telegram bot."""
     if not BOT_TOKEN:
@@ -366,6 +499,9 @@ def main():
     application.add_handler(
         CommandHandler("cancel_subscription", cancel_subscription)
     )
+
+    from threading import Thread
+    Thread(target=run_api, daemon=True).start()
 
     print("Frost VPN Telegram bot is starting (polling).")
     application.run_polling(drop_pending_updates=False)
