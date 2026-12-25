@@ -587,22 +587,126 @@ if (tg) {
 
 // TELEGRAM PROFILE
 
-if (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) {
-    const user = tg.initDataUnsafe.user;
+const tg = window.Telegram?.WebApp;
 
-    const name = user.first_name || "Пользователь";
+const API_URL = "https://1qg9fygzyg.apps.bot-hosting.cloud";
 
-    document.getElementById("greeting").textContent =
-        "Добро пожаловать, " + name + "!";
+if (tg) {
+    tg.ready();
+    tg.expand();
 
-    document.getElementById("username").textContent =
-        name;
+    try {
+        tg.setHeaderColor("#071426");
+        tg.setBackgroundColor("#071426");
+    } catch (e) {}
+}
 
-    document.getElementById("profile-name").textContent =
-        name;
+function showPage(page) {
+    document.querySelectorAll(".page").forEach(element => {
+        element.classList.remove("active");
+    });
 
-    document.getElementById("telegram-id").textContent =
-        user.id;
+    document.querySelectorAll(".nav button").forEach(button => {
+        button.classList.remove("active");
+    });
+
+    const selected = document.getElementById(page);
+
+    if (selected) selected.classList.add("active");
+
+    const navButton = document.querySelector(
+        '.nav button[data-page="' + page + '"]'
+    );
+
+    if (navButton) navButton.classList.add("active");
+
+    window.scrollTo({top: 0, behavior: "smooth"});
+}
+
+function showNotice() {
+    const message = "VPN-сервер ещё не подключён.";
+
+    if (tg) tg.showAlert(message);
+    else alert(message);
+}
+
+function openBot() {
+    if (tg) {
+        tg.showAlert("Укажи ссылку своего Telegram-бота, чтобы открыть его.");
+    } else {
+        alert("Открой приложение через Telegram.");
+    }
+}
+
+// REAL API PROFILE
+
+async function loadProfile() {
+    if (!tg || !tg.initData) {
+        document.getElementById("greeting").textContent =
+            "Открой Frost VPN через Telegram";
+
+        return;
+    }
+
+    try {
+        const response = await fetch(API_URL + "/webapp/me", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                initData: tg.initData
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error("API error: " + response.status);
+        }
+
+        const data = await response.json();
+
+        document.getElementById("greeting").textContent =
+            "Добро пожаловать, " + data.user.first_name + "!";
+
+        document.getElementById("username").textContent =
+            data.user.first_name || "Пользователь";
+
+        document.getElementById("profile-name").textContent =
+            data.user.first_name || "Неизвестно";
+
+        document.getElementById("telegram-id").textContent =
+            data.user.id;
+
+        const subscription = data.subscription.status;
+
+        const subscriptionElement =
+            document.querySelector("#profile .profile-line:last-child strong");
+
+        if (subscriptionElement) {
+            const statuses = {
+                active: "Активна",
+                inactive: "Отключена",
+                not_created: "Не создана"
+            };
+
+            subscriptionElement.textContent =
+                statuses[subscription] || "Неизвестно";
+        }
+
+        const greeting = document.getElementById("greeting");
+
+        greeting.dataset.apiStatus = "connected";
+
+    } catch (error) {
+        console.error("Frost VPN API:", error);
+
+        document.getElementById("greeting").textContent =
+            "Не удалось загрузить профиль";
+    }
+}
+
+loadProfile();
+
 }
 
 // NAVIGATION
