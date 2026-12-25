@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl
 from flask import Flask, jsonify, request
 
 # FROST VPN API 4.0 - subscription metadata, backwards compatible
-VERSION = "4.0"
+VERSION = "4.1"
 
 app = Flask(__name__)
 
@@ -45,6 +45,10 @@ def init_db():
             con.execute("ALTER TABLE users ADD COLUMN started_at TEXT")
         if "expires_at" not in columns:
             con.execute("ALTER TABLE users ADD COLUMN expires_at TEXT")
+        if "quota_gb" not in columns:
+            con.execute("ALTER TABLE users ADD COLUMN quota_gb INTEGER NOT NULL DEFAULT 30")
+        if "used_bytes" not in columns:
+            con.execute("ALTER TABLE users ADD COLUMN used_bytes INTEGER NOT NULL DEFAULT 0")
 
 
 def register_user(user_id):
@@ -60,7 +64,7 @@ def register_user(user_id):
 def get_subscription(user_id):
     with db_connect() as con:
         row = con.execute("""
-            SELECT active, plan, started_at, expires_at
+            SELECT active, plan, started_at, expires_at, quota_gb, used_bytes
             FROM users WHERE user_id = ?
         """, (user_id,)).fetchone()
 
@@ -89,7 +93,11 @@ def get_subscription(user_id):
             "status": "active" if active else "inactive",
             "plan": row["plan"] or "free",
             "started_at": row["started_at"],
-            "expires_at": expires_at
+            "expires_at": expires_at,
+            "duration_years": 5,
+            "quota_gb": row["quota_gb"],
+            "used_gb": round(row["used_bytes"] / (1024 ** 3), 3),
+            "remaining_gb": round(max(0, row["quota_gb"] - row["used_bytes"] / (1024 ** 3)), 3)
         }
 
 
