@@ -1191,8 +1191,14 @@ def create_api_app():
             return jsonify({"error": "invalid_or_expired_init_data"}), 401
 
         try:
-            quota_gb = int(body.get("quota_gb"))
-            duration_days = int(body.get("duration_days"))
+            raw_quota = body.get("quota_gb")
+            raw_duration = body.get("duration_days")
+            if isinstance(raw_quota, bool) or isinstance(raw_duration, bool):
+                raise ValueError("boolean_not_allowed")
+            quota_gb = int(raw_quota)
+            duration_days = int(raw_duration)
+            if str(raw_quota).strip() != str(quota_gb) or str(raw_duration).strip() != str(duration_days):
+                raise ValueError("whole_numbers_required")
         except (TypeError, ValueError):
             return jsonify({"error": "quota_and_duration_must_be_integers"}), 400
 
