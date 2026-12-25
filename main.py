@@ -1279,7 +1279,7 @@ def create_api_app():
                 return jsonify(error="rate_limited"), 429
             ticket = c.execute("INSERT INTO support_tickets(user_id,message,created_at) VALUES(?,?,?)", (user["id"], message, now)).lastrowid
         try:
-            payload = {"chat_id": destination, "text": f"❄️ FrostVPN | ПОДДЕРЖКА\n━━━━━━━━━━━━━━\n🆕 Новая заявка #{ticket}\n👤 Пользователь: {user['id']}\n\n💬 {message}\n\n🟠 Требуется администратор", "reply_markup": {"inline_keyboard": [[{"text": "📥 Взять тикет", "callback_data": f"ticket_take:{ticket}"}]]}}
+            payload = {"chat_id": destination, "text": f"❄️ FrostVPN | ПОДДЕРЖКА\n━━━━━━━━━━━━━━\n🆕 Новая заявка #{ticket}\n👤 Пользователь: {user['id']}\n\n💬 {message}\n\n🟠 Требуется администратор"}
             req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
             with urlopen(req, timeout=12) as response:
                 if not json.loads(response.read()).get("ok"):
@@ -1304,6 +1304,42 @@ def create_api_app():
         return jsonify(online=count)
 
 
+    @api.route("/webapp/admin/support/take", methods=["POST", "OPTIONS"])
+    def admin_support_take():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        body = request.get_json(silent=True) or {}
+        try:
+            ticket = int(body.get("ticket", 0))
+        except (ValueError, TypeError):
+            return jsonify(error="invalid_ticket"), 400
+        user = verify_telegram_init_data(body.get("initData", ""))
+        if not user:
+            return jsonify(error="invalid_or_expired_init_data"), 401
+        name = " ".join(str(user.get(k, "")) for k in ("first_name", "last_name")).strip() or str(user["id"])
+        with db_connection() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS support_ticket_claims (ticket_id INTEGER PRIMARY KEY, admin_id INTEGER NOT NULL, admin_name TEXT NOT NULL, claimed_at TEXT NOT NULL)")
+            row = c.execute("SELECT id, reply FROM support_tickets WHERE id=?", (ticket,)).fetchone()
+            if not row or row["reply"]:
+                return jsonify(error="ticket_unavailable"), 409
+            cur = c.execute("INSERT OR IGNORE INTO support_ticket_claims VALUES(?,?,?,?)", (ticket, user["id"], name, datetime.now(timezone.utc).isoformat()))
+            if not cur.rowcount:
+                return jsonify(error="ticket_already_taken"), 409
+        destination = os.getenv("FROST_SUPPORT_CHAT_ID") or os.getenv("FROST_OWNER_ID")
+        if destination:
+            try:
+                payload = {"chat_id": destination, "text": f"❄️ FrostVPN · Поддержка\\n━━━━━━━━━━━━━━\\n🟢 {name} взял тикет #{ticket} и начал работать с ним."}
+                req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
+                with urlopen(req, timeout=12) as response:
+                    if not json.loads(response.read()).get("ok"):
+                        raise RuntimeError("delivery")
+            except Exception:
+                return jsonify(ok=True, notification_sent=False)
+        return jsonify(ok=True, notification_sent=bool(destination))
+
     @api.route("/webapp/admin/support", methods=["POST", "OPTIONS"])
     def admin_support():
         if request.method == "OPTIONS":
@@ -1315,7 +1351,8 @@ def create_api_app():
         with db_connection() as c:
             c.execute("CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, reply TEXT, replied_at TEXT)")
             if not body.get("ticket"):
-                rows = c.execute("SELECT * FROM support_tickets ORDER BY id DESC LIMIT 100").fetchall()
+                c.execute("CREATE TABLE IF NOT EXISTS support_ticket_claims (ticket_id INTEGER PRIMARY KEY, admin_id INTEGER NOT NULL, admin_name TEXT NOT NULL, claimed_at TEXT NOT NULL)")
+                rows = c.execute("SELECT t.*, a.admin_id, a.admin_name FROM support_tickets t LEFT JOIN support_ticket_claims a ON a.ticket_id=t.id ORDER BY t.id DESC LIMIT 100").fetchall()
                 return jsonify(tickets=[dict(r) for r in rows])
             try:
                 ticket = int(body["ticket"])
@@ -2039,84 +2076,6 @@ def ensure_ticket_claims(c):
             c.execute(f"ALTER TABLE support_tickets ADD COLUMN {name} {kind}")
 
 
-async def ticket_take(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    q = update.callback_query
-    if not q or not update.effective_user:
-        return
-    uid = update.effective_user.id
-    owner = os.getenv("FROST_OWNER_ID", "").strip()
-    ticket = int(q.data.split(":")[1])
-    name = update.effective_user.full_name
-    with db_connection() as c:
-        allowed = (owner.isdigit() and uid == int(owner)) or bool(c.execute("SELECT 1 FROM app_admins WHERE user_id=?", (uid,)).fetchone())
-        if not allowed:
-            await q.answer("Доступ только для администраторов.", show_alert=True)
-            return
-        ensure_ticket_claims(c)
-        changed = c.execute("UPDATE support_tickets SET assigned_to=?, assigned_name=? WHERE id=? AND assigned_to IS NULL AND replied_at IS NULL", (uid, name, ticket)).rowcount
-        row = c.execute("SELECT * FROM support_tickets WHERE id=?", (ticket,)).fetchone()
-        recipients = {r["user_id"] for r in c.execute("SELECT user_id FROM app_admins").fetchall()}
-    if not changed:
-        await q.answer("Тикет уже взят или закрыт.", show_alert=True)
-        return
-    await q.answer("Тикет взят!")
-    notice = f"❄️ FrostVPN | ПОДДЕРЖКА\n━━━━━━━━━━━━━━\n🟢 {name} взял тикет #{ticket} и начал работать с ним.\n\n💬 {row['message']}\n\nОтвет: /reply {ticket} текст ответа"
-    try:
-        await q.edit_message_text(notice)
-    except Exception as e:
-        print(f"Ticket edit failed: {e}")
-    if owner.isdigit():
-        recipients.add(int(owner))
-    for admin in recipients:
-        if admin == uid:
-            continue
-        try:
-            await context.bot.send_message(chat_id=admin, text=notice)
-        except Exception as e:
-            print(f"Ticket notification failed: {e}")
-
-
-async def ticket_take(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    if not query or not query.from_user:
-        return
-    uid = query.from_user.id
-    owner = os.getenv("FROST_OWNER_ID", "").strip()
-    try:
-        ticket = int(query.data.split(":", 1)[1])
-    except (ValueError, IndexError):
-        await query.answer("Некорректный тикет.", show_alert=True)
-        return
-    with db_connection() as c:
-        allowed = (owner.isdigit() and uid == int(owner)) or bool(c.execute(
-            "SELECT 1 FROM app_admins WHERE user_id=?", (uid,)).fetchone())
-        if not allowed:
-            result = "forbidden"
-        else:
-            c.execute("CREATE TABLE IF NOT EXISTS support_ticket_claims (ticket_id INTEGER PRIMARY KEY, admin_id INTEGER NOT NULL, admin_name TEXT NOT NULL, claimed_at TEXT NOT NULL)")
-            row = c.execute("SELECT id FROM support_tickets WHERE id=?", (ticket,)).fetchone()
-            if not row:
-                result = "missing"
-            else:
-                cur = c.execute("INSERT OR IGNORE INTO support_ticket_claims VALUES(?,?,?,?)",
-                    (ticket, uid, query.from_user.full_name, datetime.now(timezone.utc).isoformat()))
-                result = "taken" if cur.rowcount else "busy"
-    if result != "taken":
-        messages = {"forbidden": "Доступ только для администраторов.", "missing": "Тикет не найден.", "busy": "Тикет уже взят."}
-        await query.answer(messages[result], show_alert=True)
-        return
-    await query.answer("Тикет закреплён за вами.")
-    name = query.from_user.full_name
-    text = (f"❄️ FrostVPN • ПОДДЕРЖКА\n━━━━━━━━━━━━━━\n"
-            f"🟢 Тикет #{ticket} в работе\n👨‍💻 {name} взял тикет и начал работать с ним.\n\n"
-            f"💬 Ответить: /reply {ticket} текст ответа")
-    try:
-        await query.edit_message_reply_markup(reply_markup=None)
-    except Exception:
-        pass
-    if query.message:
-        await context.bot.send_message(chat_id=query.message.chat.id, text=text)
-
 async def support_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_chat or not update.message:
         return
@@ -2157,7 +2116,6 @@ def main():
         ensure_ticket_claims(c)
 
     application = Application.builder().token(BOT_TOKEN).build()
-    application.add_handler(CallbackQueryHandler(ticket_take, pattern=r"^ticket_take:\d+$"))
     application.add_handler(CallbackQueryHandler(ticket_take, pattern=r"^ticket_take:\\d+$"))
     application.add_handler(CommandHandler("reply", support_reply))
     application.add_handler(CommandHandler("start", start))
