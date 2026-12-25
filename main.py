@@ -180,9 +180,9 @@ async def menu_callback(
         message = (
             "💎 <b>FROST VPN / ПОДПИСКА</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "❄️ <b>Frost Free</b>\n"
-            "<i>Тестовый тариф проекта</i>\n\n"
-            "Стоимость: <b>0 €</b>\n"
+            "❄️ <b>Frost Trial</b>\n"
+            "<i>Бесплатный пробный период на 14 дней</i>\n\n"
+            "Стоимость: <b>0 ₽</b>\n"
             "Лимит в интерфейсе: <b>30 ГБ</b>\n"
             "Статус: <b>тестовый режим</b>\n\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
@@ -364,7 +364,7 @@ async def help_command(
     await update.message.reply_text(
         "/start — открыть приложение\n"
         "/status — статус сервисов\n"
-        "/subscribe — создать тестовую подписку\n"
+        "/subscribe — активировать бесплатный тест на 14 дней\n"
         "/my_subscription — моя подписка\n"
         "/cancel_subscription — отключить тестовую подписку"
     )
