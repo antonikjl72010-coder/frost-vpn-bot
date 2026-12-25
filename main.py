@@ -483,16 +483,33 @@ def create_api_app():
         except ValueError:
             return jsonify({"error": "invalid_pagination"}), 400
 
+        query = request.args.get("q", "").strip()
         with db_connection() as connection:
-            rows = connection.execute(
-                """
-                SELECT user_id, active, plan, started_at, expires_at
-                FROM users
-                ORDER BY started_at DESC, user_id DESC
-                LIMIT ? OFFSET ?
-                """,
-                (limit, offset),
-            ).fetchall()
+            if query.isdigit():
+                rows = connection.execute(
+                    """
+                    SELECT user_id, active, plan, started_at, expires_at
+                    FROM users WHERE CAST(user_id AS TEXT) LIKE ?
+                    ORDER BY started_at DESC, user_id DESC LIMIT ? OFFSET ?
+                    """,
+                    (f"%{query}%", limit, offset),
+                ).fetchall()
+                total = connection.execute(
+                    "SELECT COUNT(*) AS n FROM users WHERE CAST(user_id AS TEXT) LIKE ?",
+                    (f"%{query}%",),
+                ).fetchone()["n"]
+            else:
+                rows = connection.execute(
+                    """
+                    SELECT user_id, active, plan, started_at, expires_at
+                    FROM users ORDER BY started_at DESC, user_id DESC
+                    LIMIT ? OFFSET ?
+                    """,
+                    (limit, offset),
+                ).fetchall()
+                total = connection.execute(
+                    "SELECT COUNT(*) AS n FROM users"
+                ).fetchone()["n"]
 
         return jsonify({
             "users": [
@@ -506,8 +523,43 @@ def create_api_app():
                 }
                 for row in rows
             ],
+            "total": total,
             "limit": limit,
             "offset": offset,
+        }), 200
+
+    @api.route("/admin/users/<int:user_id>", methods=["GET", "OPTIONS"])
+    def admin_user_detail(user_id):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        if not os.getenv("FROST_ADMIN_TOKEN"):
+            return jsonify({"error": "admin_not_configured"}), 503
+        if not admin_authorized():
+            return jsonify({"error": "unauthorized"}), 401
+
+        with db_connection() as connection:
+            row = connection.execute(
+                """
+                SELECT user_id, active, plan, started_at, expires_at,
+                       quota_gb, used_bytes
+                FROM users WHERE user_id = ?
+                """,
+                (user_id,),
+            ).fetchone()
+        if row is None:
+            return jsonify({"error": "user_not_found"}), 404
+
+        return jsonify({
+            "user": {
+                "user_id": row["user_id"],
+                "active": bool(row["active"]),
+                "plan": row["plan"] or "free",
+                "started_at": row["started_at"],
+                "expires_at": row["expires_at"],
+                "quota_gb": int(row["quota_gb"] or 0),
+                "used_bytes": int(row["used_bytes"] or 0),
+                "record_type": "test",
+            }
         }), 200
 
     @api.route("/webapp/me", methods=["POST", "OPTIONS"])
