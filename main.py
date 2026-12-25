@@ -1181,6 +1181,82 @@ def create_api_app():
             "vpn_server": "not_connected",
         }), 200
 
+    @api.route("/webapp/plans/custom/test-activate", methods=["POST", "OPTIONS"])
+    def webapp_test_activate_custom_plan():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        user = verify_telegram_init_data(body.get("initData", ""))
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+
+        try:
+            quota_gb = int(body.get("quota_gb"))
+            duration_days = int(body.get("duration_days"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "quota_and_duration_must_be_integers"}), 400
+
+        if not 5 <= quota_gb <= 1000:
+            return jsonify({"error": "quota_out_of_range_5_to_1000"}), 400
+        if not 7 <= duration_days <= 365:
+            return jsonify({"error": "duration_out_of_range_7_to_365"}), 400
+
+        code = f"custom_{quota_gb}_{duration_days}"
+        title = f"Frost CUSTOM · {quota_gb} ГБ / {duration_days} дней"
+        calculated_price = round(quota_gb * duration_days * 0.10, 2)
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+        expires_at = (now + timedelta(days=duration_days)).isoformat()
+
+        with db_connection() as connection:
+            existing = connection.execute(
+                "SELECT active, plan, expires_at FROM users WHERE user_id = ?",
+                (user["id"],),
+            ).fetchone()
+            if existing and existing["active"] and existing["expires_at"]:
+                try:
+                    current_expiry = datetime.fromisoformat(existing["expires_at"])
+                    if current_expiry.tzinfo is None:
+                        current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+                    if current_expiry > now and existing["plan"] == code:
+                        return jsonify({"error": "subscription_already_active"}), 409
+                except ValueError:
+                    return jsonify({"error": "subscription_expiry_invalid"}), 409
+
+            connection.execute("""
+                INSERT INTO subscription_plans
+                    (code, title, price_rub, duration_days, quota_gb, active, updated_at)
+                VALUES (?, ?, 0, ?, ?, 0, ?)
+                ON CONFLICT(code) DO UPDATE SET
+                    title=excluded.title, duration_days=excluded.duration_days,
+                    quota_gb=excluded.quota_gb, active=0, updated_at=excluded.updated_at
+            """, (code, title, duration_days, quota_gb, now_text))
+            connection.execute("""
+                INSERT INTO users
+                    (user_id, active, plan, started_at, expires_at, quota_gb, used_bytes, bonus_gb, bonus_month)
+                VALUES (?, 1, ?, ?, ?, ?, 0, 0, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    active=1, plan=excluded.plan, started_at=excluded.started_at,
+                    expires_at=excluded.expires_at, quota_gb=excluded.quota_gb,
+                    used_bytes=0, bonus_gb=0, bonus_month=excluded.bonus_month
+            """, (user["id"], code, now_text, expires_at,
+                  quota_gb, now.strftime("%Y-%m")))
+
+        return jsonify({
+            "ok": True,
+            "mode": "test",
+            "plan": {
+                "code": code,
+                "title": title,
+                "duration_days": duration_days,
+                "quota_gb": quota_gb,
+                "calculated_price_rub": calculated_price,
+            },
+            "expires_at": expires_at,
+            "payment": "not_charged",
+            "vpn_server": "not_connected",
+        }), 200
+
     # Mini App role-based administration. All permissions are verified server-side
     # from Telegram-signed initData; browser-supplied role names are never trusted.
     def miniapp_actor():
