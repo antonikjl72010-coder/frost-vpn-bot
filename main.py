@@ -1389,8 +1389,7 @@ def create_api_app():
         with db_connection() as c:
             c.execute("CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, reply TEXT, replied_at TEXT)")
             cols = {x['name'] for x in c.execute('PRAGMA table_info(support_tickets)').fetchall()}
-            if 'status' not in cols:
-                c.execute("ALTER TABLE support_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'new'")
+
             if not body.get("ticket"):
                 c.execute("CREATE TABLE IF NOT EXISTS support_ticket_claims (ticket_id INTEGER PRIMARY KEY, admin_id INTEGER NOT NULL, admin_name TEXT NOT NULL, claimed_at TEXT NOT NULL)")
                 rows = c.execute("SELECT t.*, a.admin_id, a.admin_name FROM support_tickets t LEFT JOIN support_ticket_claims a ON a.ticket_id=t.id ORDER BY t.id DESC LIMIT 100").fetchall()
