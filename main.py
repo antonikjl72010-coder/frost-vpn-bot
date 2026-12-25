@@ -22,6 +22,8 @@ from telegram import (
     WebAppInfo,
 )
 from telegram.constants import ParseMode
+from telegram import ChatPermissions
+from telegram.ext import MessageHandler, filters
 from flask import Flask, jsonify, request
 from telegram.ext import (
     Application,
@@ -2225,17 +2227,201 @@ async def support_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("Ответ отправлен.")
 
 
+
+# ---------------- FrostVPN group moderation ----------------
+MODERATION_CHAT_ID = int(os.getenv("FROST_SUPPORT_CHAT_ID", "0") or 0)
+WELCOME_TEXT = (
+    "❄️ Добро пожаловать в чат FrostVPN, {name}!\\n\\n"
+    "Пожалуйста, ознакомься с правилами:\\n"
+    "1. Уважай участников — без оскорблений и травли.\\n"
+    "2. Не размещай спам, рекламу и реферальные ссылки.\\n"
+    "3. Запрещены мошенничество и фишинг.\\n"
+    "4. Не флуди и не отправляй повторяющиеся сообщения.\\n"
+    "5. Не выдавай себя за администрацию.\\n"
+    "6. Следуй указаниям модераторов.\\n\\n"
+    "Наказания: предупреждение → мут 1 час → мут 24 часа. "
+    "За серьёзные нарушения сообщение может быть удалено, "
+    "а случай передан администрации.\\n\\n"
+    "Команда /rules всегда покажет правила."
+)
+_RULES_TEXT = (
+    "❄️ ПРАВИЛА ЧАТА FROSTVPN\\n\\n"
+    "1. Уважительное общение. Запрещены оскорбления, травля и угрозы.\\n"
+    "2. Запрещены спам, массовая реклама и реферальные ссылки.\\n"
+    "3. Запрещены мошенничество, фишинг и вредоносные ссылки.\\n"
+    "4. Запрещён флуд и намеренное засорение чата.\\n"
+    "5. Запрещено выдавать себя за владельца или администрацию.\\n"
+    "6. Выполняй обоснованные требования модераторов.\\n\\n"
+    "Санкции: предупреждение; повторные нарушения — мут на 1 час, "
+    "затем на 24 часа. Серьёзные случаи рассматривает администрация."
+)
+
+def init_moderation_db():
+    with db_connection() as c:
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS chat_moderation_warnings (
+                chat_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                warnings INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY(chat_id, user_id)
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS chat_moderation_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                event TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+async def rules_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat and update.effective_chat.type in ("group", "supergroup"):
+        await update.effective_message.reply_text(_RULES_TEXT)
+
+async def warnings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user or not update.effective_chat or not update.effective_message:
+        return
+    with db_connection() as c:
+        row = c.execute(
+            "SELECT warnings FROM chat_moderation_warnings WHERE chat_id=? AND user_id=?",
+            (update.effective_chat.id, update.effective_user.id),
+        ).fetchone()
+    await update.effective_message.reply_text(
+        f"⚠️ У тебя предупреждений: {row['warnings'] if row else 0}"
+    )
+
+async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message or not message.new_chat_members:
+        return
+    for member in message.new_chat_members:
+        if member.is_bot:
+            continue
+        name = escape(member.first_name or "участник")
+        await message.reply_text(WELCOME_TEXT.format(name=name))
+
+async def moderate_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    user = update.effective_user
+    chat = update.effective_chat
+    if not message or not user or not chat or user.is_bot:
+        return
+    # Never moderate chat administrators or the group owner.
+    try:
+        member = await context.bot.get_chat_member(chat.id, user.id)
+        if member.status in ("administrator", "creator"):
+            return
+    except Exception as error:
+        print(f"Moderation permission check failed: {error}")
+        return
+
+    now = time.time()
+    recent = context.application.bot_data.setdefault("mod_recent_messages", {})
+    user_key = (chat.id, user.id)
+    history = [t for t in recent.get(user_key, []) if now - t < 10]
+    history.append(now)
+    recent[user_key] = history
+    reason = None
+    if len(history) >= 6:
+        reason = "флуд: 6 сообщений за 10 секунд"
+    elif message.text:
+        previous = context.application.bot_data.setdefault("mod_last_text", {})
+        normalized = " ".join(message.text.lower().split())
+        old = previous.get(user_key)
+        if normalized and old == normalized:
+            repeats = context.application.bot_data.setdefault("mod_repeats", {})
+            repeats[user_key] = repeats.get(user_key, 0) + 1
+            if repeats[user_key] >= 2:
+                reason = "повторяющиеся сообщения"
+        else:
+            context.application.bot_data.setdefault("mod_repeats", {})[user_key] = 0
+        previous[user_key] = normalized
+
+    if not reason:
+        return
+
+    try:
+        await message.delete()
+    except Exception as error:
+        print(f"Could not delete moderated message: {error}")
+
+    with db_connection() as c:
+        c.execute("""
+            INSERT INTO chat_moderation_warnings(chat_id,user_id,warnings,updated_at)
+            VALUES(?,?,1,?)
+            ON CONFLICT(chat_id,user_id) DO UPDATE SET
+                warnings=warnings+1, updated_at=excluded.updated_at
+        """, (chat.id, user.id, datetime.now(timezone.utc).isoformat()))
+        row = c.execute(
+            "SELECT warnings FROM chat_moderation_warnings WHERE chat_id=? AND user_id=?",
+            (chat.id, user.id),
+        ).fetchone()
+        count = int(row["warnings"])
+        c.execute("""
+            INSERT INTO chat_moderation_events(chat_id,user_id,event,reason,created_at)
+            VALUES(?,?,?,?,?)
+        """, (chat.id, user.id, "warning", reason, datetime.now(timezone.utc).isoformat()))
+
+    punishment = "⚠️ Предупреждение"
+    if count == 3:
+        try:
+            await context.bot.restrict_chat_member(
+                chat.id, user.id,
+                permissions=ChatPermissions(can_send_messages=False),
+                until_date=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+            punishment = "🔇 Мут на 1 час"
+            event = "mute_1h"
+        except Exception as error:
+            print(f"Could not apply 1h mute: {error}")
+            event = "mute_failed"
+    elif count >= 4:
+        try:
+            await context.bot.restrict_chat_member(
+                chat.id, user.id,
+                permissions=ChatPermissions(can_send_messages=False),
+                until_date=datetime.now(timezone.utc) + timedelta(hours=24),
+            )
+            punishment = "🔇 Мут на 24 часа"
+            event = "mute_24h"
+        except Exception as error:
+            print(f"Could not apply 24h mute: {error}")
+            event = "mute_failed"
+    else:
+        event = "warning"
+
+    with db_connection() as c:
+        c.execute("""
+            INSERT INTO chat_moderation_events(chat_id,user_id,event,reason,created_at)
+            VALUES(?,?,?,?,?)
+        """, (chat.id, user.id, event, reason, datetime.now(timezone.utc).isoformat()))
+
+    await context.bot.send_message(
+        chat_id=chat.id,
+        text=f"{punishment}: {user.mention_html()}\\nПричина: {reason}\\nВсего предупреждений: {count}",
+        parse_mode=ParseMode.HTML,
+    )
+
 def main():
     """Initialize storage and start the Telegram bot."""
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN environment variable is required.")
 
     init_db()
+    init_moderation_db()
     with db_connection() as c:
         ensure_ticket_claims(c)
 
     application = Application.builder().token(BOT_TOKEN).build()
     application.add_handler(CommandHandler("reply", support_reply))
+    application.add_handler(CommandHandler("rules", rules_command))
+    application.add_handler(CommandHandler("warnings", warnings_command))
+    application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_members))
+    application.add_handler(MessageHandler(filters.ChatType.GROUPS & ~filters.COMMAND, moderate_group_message))
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:"))
     application.add_handler(CallbackQueryHandler(admin_invitation_callback, pattern=r"^admin_invite:"))
