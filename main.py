@@ -1265,6 +1265,38 @@ def create_api_app():
         if not user:
             return jsonify(error="invalid_or_expired_init_data"), 401
         body = request.get_json(silent=True) or {}
+        action = str(body.get("action", "")).strip()
+        if action == "list":
+            with db_connection() as c:
+                rows = c.execute("SELECT id, message, created_at, reply, replied_at, status FROM support_tickets WHERE user_id=? ORDER BY id DESC LIMIT 30", (user["id"],)).fetchall()
+            return jsonify(tickets=[dict(x) for x in rows])
+        if action == "reply":
+            try:
+                ticket = int(body.get("ticket", 0))
+            except (TypeError, ValueError):
+                return jsonify(error="invalid_ticket"), 400
+            answer = str(body.get("message", "")).strip()
+            if not 1 <= len(answer) <= 1500:
+                return jsonify(error="message_length"), 400
+            with db_connection() as c:
+                row = c.execute("SELECT id, status FROM support_tickets WHERE id=? AND user_id=?", (ticket, user["id"])).fetchone()
+                if not row:
+                    return jsonify(error="ticket_not_found"), 404
+                if row["status"] == "closed":
+                    return jsonify(error="ticket_closed"), 409
+                old = c.execute("SELECT message FROM support_tickets WHERE id=?", (ticket,)).fetchone()["message"]
+                updated = old + "\n\n👤 Ответ пользователя:\n" + answer
+                c.execute("UPDATE support_tickets SET message=?, status='in_progress' WHERE id=?", (updated, ticket))
+            destination = os.getenv("FROST_SUPPORT_CHAT_ID") or os.getenv("FROST_OWNER_ID")
+            if destination:
+                try:
+                    payload = {"chat_id": destination, "text": f"❄️ FrostVPN · Ответ пользователя в тикете #{ticket}\n\n👤 ID: {user['id']}\n💬 {answer}"}
+                    req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
+                    with urlopen(req, timeout=12) as response:
+                        if not json.loads(response.read()).get("ok"): raise RuntimeError("delivery")
+                except Exception:
+                    return jsonify(error="delivery_failed"), 502
+            return jsonify(ok=True, ticket=ticket)
         message = str(body.get("message", "")).strip()
         if not 5 <= len(message) <= 1500:
             return jsonify(error="message_length"), 400
