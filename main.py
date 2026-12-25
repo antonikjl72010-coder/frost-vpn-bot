@@ -970,6 +970,18 @@ def create_api_app():
         }), 200
 
 
+    @api.route("/webapp/plans", methods=["GET", "OPTIONS"])
+    def webapp_public_plans():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        with db_connection() as connection:
+            rows = connection.execute("""
+                SELECT code, title, price_rub, duration_days, quota_gb
+                FROM subscription_plans WHERE active = 1 ORDER BY price_rub
+            """).fetchall()
+        return jsonify({"plans": [dict(row) for row in rows],
+                        "payment_mode": "not_configured"}), 200
+
     # Mini App role-based administration. All permissions are verified server-side
     # from Telegram-signed initData; browser-supplied role names are never trusted.
     def miniapp_actor():
@@ -1295,6 +1307,12 @@ def create_api_app():
                 (code, user["id"]),
             ).fetchone():
                 return jsonify({"error": "promo_already_redeemed"}), 409
+            if int(promo["days"]) == 0:
+                existing = connection.execute(
+                    "SELECT active, expires_at FROM users WHERE user_id = ?", (user["id"],)
+                ).fetchone()
+                if not existing or not existing["active"] or not existing["expires_at"]:
+                    return jsonify({"error": "bonus_requires_active_subscription"}), 409
             row = connection.execute(
                 "SELECT active, expires_at, quota_gb FROM users WHERE user_id = ?",
                 (user["id"],),
