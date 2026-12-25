@@ -557,6 +557,58 @@ async def help_command(
 
 
 
+async def admin_invitation_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if query is None or query.from_user is None:
+        return
+    await query.answer()
+    try:
+        invitation_id = int(query.data.partition(":")[2])
+    except (TypeError, ValueError):
+        await query.edit_message_text("Это приглашение имеет неверный формат.")
+        return
+    user_id = query.from_user.id
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    result_text = None
+    with db_connection() as connection:
+        invite = connection.execute("""
+            SELECT id, created_by, target_user_id, expires_at, used_by, revoked_at
+            FROM admin_invitations WHERE id=?
+        """, (invitation_id,)).fetchone()
+        if invite is None or invite["target_user_id"] != user_id:
+            result_text = "⛔ Это приглашение предназначено другому Telegram-аккаунту."
+        elif invite["used_by"] is not None:
+            result_text = "ℹ️ Это приглашение уже было использовано."
+        elif invite["revoked_at"] is not None:
+            result_text = "⛔ Владелец отозвал это приглашение."
+        else:
+            expiry = datetime.fromisoformat(invite["expires_at"])
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            if expiry <= now:
+                result_text = "⌛ Срок действия приглашения истёк."
+            else:
+                updated = connection.execute("""
+                    UPDATE admin_invitations SET used_by=?, used_at=?
+                    WHERE id=? AND used_by IS NULL AND revoked_at IS NULL
+                """, (user_id, now_text, invitation_id))
+                if updated.rowcount != 1:
+                    result_text = "ℹ️ Приглашение уже обработано."
+                else:
+                    connection.execute("""
+                        INSERT OR IGNORE INTO app_admins (user_id, added_by, created_at)
+                        VALUES (?, ?, ?)
+                    """, (user_id, invite["created_by"], now_text))
+                    result_text = (
+                        "❄️ <b>FROST VPN</b>\n\n"
+                        "✅ <b>Приглашение принято!</b>\n"
+                        "Тебе выданы права администратора Frost VPN. "
+                        "Открой Mini App заново, чтобы увидеть панель управления."
+                    )
+    await query.edit_message_text(result_text, parse_mode=ParseMode.HTML)
+
+
 def verify_telegram_init_data(init_data: str):
     """Validate Telegram Mini App initData using the bot token."""
     if not init_data or not BOT_TOKEN:
@@ -1699,6 +1751,7 @@ def main():
     application = Application.builder().token(BOT_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:"))
+    application.add_handler(CallbackQueryHandler(admin_invitation_callback, pattern=r"^admin_invite:"))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("status", status))
     application.add_handler(CommandHandler("subscribe", subscribe))
