@@ -1274,6 +1274,9 @@ def create_api_app():
         now = datetime.now(timezone.utc).isoformat()
         with db_connection() as c:
             c.execute("CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, reply TEXT, replied_at TEXT)")
+            cols = {x['name'] for x in c.execute('PRAGMA table_info(support_tickets)').fetchall()}
+            if 'status' not in cols:
+                c.execute("ALTER TABLE support_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'new'")
             recent = c.execute("SELECT COUNT(*) FROM support_tickets WHERE user_id=? AND created_at>?", (user["id"], (datetime.now(timezone.utc)-timedelta(minutes=10)).isoformat())).fetchone()[0]
             if recent >= 3:
                 return jsonify(error="rate_limited"), 429
@@ -1328,6 +1331,7 @@ def create_api_app():
             cur = c.execute("INSERT OR IGNORE INTO support_ticket_claims VALUES(?,?,?,?)", (ticket, user["id"], name, datetime.now(timezone.utc).isoformat()))
             if not cur.rowcount:
                 return jsonify(error="ticket_already_taken"), 409
+            c.execute("UPDATE support_tickets SET status='in_progress' WHERE id=?", (ticket,))
         destination = os.getenv("FROST_SUPPORT_CHAT_ID") or os.getenv("FROST_OWNER_ID")
         if destination:
             try:
@@ -1350,6 +1354,9 @@ def create_api_app():
         body = request.get_json(silent=True) or {}
         with db_connection() as c:
             c.execute("CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, reply TEXT, replied_at TEXT)")
+            cols = {x['name'] for x in c.execute('PRAGMA table_info(support_tickets)').fetchall()}
+            if 'status' not in cols:
+                c.execute("ALTER TABLE support_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'new'")
             if not body.get("ticket"):
                 c.execute("CREATE TABLE IF NOT EXISTS support_ticket_claims (ticket_id INTEGER PRIMARY KEY, admin_id INTEGER NOT NULL, admin_name TEXT NOT NULL, claimed_at TEXT NOT NULL)")
                 rows = c.execute("SELECT t.*, a.admin_id, a.admin_name FROM support_tickets t LEFT JOIN support_ticket_claims a ON a.ticket_id=t.id ORDER BY t.id DESC LIMIT 100").fetchall()
@@ -1359,11 +1366,23 @@ def create_api_app():
             except (ValueError, TypeError):
                 return jsonify(error="invalid_ticket"), 400
             row = c.execute("SELECT * FROM support_tickets WHERE id=?", (ticket,)).fetchone()
+        if not row:
+            return jsonify(error="ticket_not_found"), 404
+        action = str(body.get("action", "")).strip()
+        if action == "status":
+            status = str(body.get("status", "")).strip()
+            if status not in ("in_progress", "waiting_user", "closed"):
+                return jsonify(error="invalid_status"), 400
+            with db_connection() as c:
+                c.execute("UPDATE support_tickets SET status=? WHERE id=?", (status, ticket))
+            return jsonify(ok=True, status=status)
         answer = str(body.get("answer", "")).strip()
-        if not row or not 1 <= len(answer) <= 1500:
+        if not 1 <= len(answer) <= 1500:
             return jsonify(error="invalid_ticket_or_answer"), 400
+        if row["status"] == "closed":
+            return jsonify(error="ticket_closed"), 409
         try:
-            payload = {"chat_id": row["user_id"], "text": f"🛟 FrostVPN · Ответ поддержки #{ticket}\n\n{answer}"}
+            payload = {"chat_id": row["user_id"], "text": f"🛟 FrostVPN · Ответ поддержки #{ticket}\\n\\n{answer}"}
             req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
             with urlopen(req, timeout=12) as response:
                 if not json.loads(response.read()).get("ok"):
@@ -1371,8 +1390,8 @@ def create_api_app():
         except Exception:
             return jsonify(error="delivery_failed"), 502
         with db_connection() as c:
-            c.execute("UPDATE support_tickets SET reply=?, replied_at=? WHERE id=?", (answer, datetime.now(timezone.utc).isoformat(), ticket))
-        return jsonify(ok=True)
+            c.execute("UPDATE support_tickets SET reply=?, replied_at=?, status='waiting_user' WHERE id=?", (answer, datetime.now(timezone.utc).isoformat(), ticket))
+        return jsonify(ok=True, status="waiting_user")
 
     @api.route("/webapp/admin/news", methods=["POST", "OPTIONS"])
     def admin_news():
@@ -2070,6 +2089,9 @@ def run_api():
 
 def ensure_ticket_claims(c):
     c.execute("CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, reply TEXT, replied_at TEXT)")
+            cols = {x['name'] for x in c.execute('PRAGMA table_info(support_tickets)').fetchall()}
+            if 'status' not in cols:
+                c.execute("ALTER TABLE support_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'new'")
     cols = {r["name"] for r in c.execute("PRAGMA table_info(support_tickets)")}
     for name, kind in (("assigned_to", "INTEGER"), ("assigned_name", "TEXT")):
         if name not in cols:
