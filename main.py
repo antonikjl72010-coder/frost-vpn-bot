@@ -220,6 +220,7 @@ def init_db():
                 updated_at TEXT NOT NULL
             )
         """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_telegram_profiles_username_nocase ON telegram_profiles(username COLLATE NOCASE)")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS subscription_plans (
                 code TEXT PRIMARY KEY,
@@ -1189,17 +1190,17 @@ def create_api_app():
                     SELECT p.user_id, p.username, p.first_name, p.last_name,
                            CASE WHEN u.user_id IS NULL THEN 0 ELSE 1 END AS has_account
                     FROM telegram_profiles p LEFT JOIN users u ON u.user_id=p.user_id
-                    WHERE CAST(p.user_id AS TEXT) LIKE ?
+                    WHERE p.user_id = ? OR CAST(p.user_id AS TEXT) LIKE ?
                     ORDER BY p.updated_at DESC LIMIT 50
-                """, ("%" + q + "%",)).fetchall()
+                """, (int(q), q + "%")).fetchall()
             elif q:
                 rows = connection.execute("""
                     SELECT p.user_id, p.username, p.first_name, p.last_name,
                            CASE WHEN u.user_id IS NULL THEN 0 ELSE 1 END AS has_account
                     FROM telegram_profiles p LEFT JOIN users u ON u.user_id=p.user_id
-                    WHERE LOWER(COALESCE(p.username,'')) LIKE ?
+                    WHERE p.username LIKE ? COLLATE NOCASE
                     ORDER BY p.updated_at DESC LIMIT 50
-                """, ("%" + q + "%",)).fetchall()
+                """, (q + "%",)).fetchall()
             else:
                 rows = connection.execute("""
                     SELECT p.user_id, p.username, p.first_name, p.last_name,
