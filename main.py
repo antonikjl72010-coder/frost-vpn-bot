@@ -47,6 +47,45 @@ def db_connection():
         connection.close()
 
 
+async def send_user_notification(bot, user_id, category, title, message):
+    """Store an in-app notification and optionally deliver it through Telegram."""
+    now_text = datetime.now(timezone.utc).isoformat()
+    with db_connection() as connection:
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO notification_preferences
+                (user_id, telegram_enabled, app_enabled, updated_at)
+            VALUES (?, 1, 1, ?)
+            """,
+            (user_id, now_text),
+        )
+        preferences = connection.execute(
+            """
+            SELECT telegram_enabled, app_enabled
+            FROM notification_preferences WHERE user_id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+        if preferences["app_enabled"]:
+            connection.execute(
+                """
+                INSERT INTO notifications
+                    (user_id, category, title, message, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (user_id, category, title, message, now_text),
+            )
+
+    if preferences["telegram_enabled"]:
+        try:
+            await bot.send_message(
+                chat_id=user_id,
+                text=f"{title}\n\n{message}",
+            )
+        except Exception as error:
+            print(f"Telegram notification failed for user {user_id}: {error}")
+
+
 def init_db():
     """Create the shared users table and apply compatible migrations."""
     with db_connection() as connection:
@@ -341,6 +380,14 @@ async def subscribe(
                 (user_id, token, now, expiry_at),
             )
 
+    await send_user_notification(
+        context.bot,
+        user_id,
+        "subscription",
+        "❄️ Frost Trial активирован",
+        "Тестовая запись создана на 14 дней. Это не означает, что VPN-сервер уже подключён."
+    )
+
     await update.message.reply_text(
         "❄️ Frost VPN — бесплатный пробный период на 14 дней активирован!\n"
         f"Действует до: {expiry_at}\n\n"
@@ -390,6 +437,13 @@ async def cancel_subscription(
             (update.effective_user.id,),
         )
 
+    await send_user_notification(
+        context.bot,
+        update.effective_user.id,
+        "subscription",
+        "Подписка отключена",
+        "Тестовая запись Frost VPN отключена."
+    )
     await update.message.reply_text("Тестовая подписка отключена.")
 
 
