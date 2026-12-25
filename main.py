@@ -120,7 +120,7 @@ async def status(
         return
 
     await update.message.reply_text(
-        "🟢 Telegram-бот работает.\n"
+        f"🟢 Telegram-бот Frost VPN {APP_VERSION} работает.\n"
         "🌐 Mini App опубликован.\n"
         "🔴 VPN-сервер ещё не подключён."
     )
