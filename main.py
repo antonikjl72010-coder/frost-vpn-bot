@@ -8,6 +8,7 @@ import json
 import time
 from urllib.parse import parse_qsl
 from urllib.request import Request as URLRequest, urlopen
+from urllib.error import HTTPError
 from html import escape
 import secrets
 import sqlite3
@@ -1446,10 +1447,7 @@ def create_api_app():
                 if not json.loads(response.read()).get("ok"):
                     raise RuntimeError("delivery")
         except Exception:
-            return jsonify(error="delivery_failed"), 502
-        return jsonify(ok=True)
-
-    @api.route("/webapp/admin/team-reminder", methods=["POST", "OPTIONS"])
+            return jsonify(error="delivery_failed"), 50    @api.route("/webapp/admin/team-reminder", methods=["POST", "OPTIONS"])
     def admin_team_reminder():
         if request.method == "OPTIONS":
             return ("", 204)
@@ -1458,42 +1456,62 @@ def create_api_app():
             return error
         if not BOT_TOKEN:
             return jsonify(error="bot_token_missing"), 503
-
         message = (
             "📢 FROSTVPN · СООБЩЕНИЕ ДЛЯ КОМАНДЫ\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             "Всем администраторам необходимо вступить в наши закрытые ресурсы:\n\n"
-            "👥 АДМИНСКАЯ ГРУППА\n"
-            "https://t.me/+nrzGH1omyoFiYmYy\n\n"
-            "📣 АДМИНСКИЙ КАНАЛ\n"
-            "https://t.me/+jMxSaCvsUkxkMDgy\n\n"
+            "👥 АДМИНСКАЯ ГРУППА\nhttps://t.me/+nrzGH1omyoFiYmYy\n\n"
+            "📣 АДМИНСКИЙ КАНАЛ\nhttps://t.me/+jMxSaCvsUkxkMDgy\n\n"
             "В группе проходит общение команды, а в канале публикуются важные объявления и обновления.\n\n"
             "Пожалуйста, вступите в оба ресурса!"
         )
         with db_connection() as connection:
-            rows = connection.execute(
-                "SELECT user_id FROM app_admins ORDER BY created_at"
-            ).fetchall()
-        sent = 0
-        failed = 0
+            rows = connection.execute("SELECT user_id FROM app_admins ORDER BY created_at").fetchall()
+            connection.execute("""CREATE TABLE IF NOT EXISTS admin_security_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+                event TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL
+            )""")
+        sent = failed = removed = 0
         for row in rows:
+            admin_id = int(row["user_id"])
+            req = URLRequest(
+                "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage",
+                data=json.dumps({"chat_id": admin_id, "text": message}, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST"
+            )
             try:
-                payload = {"chat_id": int(row["user_id"]), "text": message}
-                req = URLRequest(
-                    "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage",
-                    data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
                 with urlopen(req, timeout=12) as response:
-                    result = json.loads(response.read())
-                    if not result.get("ok"):
-                        failed += 1
-                    else:
-                        sent += 1
+                    result = json.loads(response.read().decode("utf-8"))
+                if result.get("ok"):
+                    sent += 1
+                else:
+                    failed += 1
+            except HTTPError as exc:
+                failed += 1
+                try:
+                    details = json.loads(exc.read().decode("utf-8"))
+                except Exception:
+                    details = {}
+                description = str(details.get("description", "")).lower()
+                blocked = exc.code == 403 and (
+                    "bot was blocked by the user" in description
+                    or "bot is blocked by the user" in description
+                )
+                if blocked:
+                    now_text = datetime.now(timezone.utc).isoformat()
+                    with db_connection() as connection:
+                        cursor = connection.execute("DELETE FROM app_admins WHERE user_id = ?", (admin_id,))
+                        if cursor.rowcount:
+                            connection.execute(
+                                "INSERT INTO admin_security_events (user_id,event,reason,created_at) VALUES (?,?,?,?)",
+                                (admin_id, "admin_role_revoked", "telegram_bot_blocked", now_text)
+                            )
+                            removed += 1
             except Exception:
                 failed += 1
-        return jsonify(ok=True, total=len(rows), sent=sent, failed=failed), 200
+        return jsonify(ok=True, total=len(rows), sent=sent, failed=failed, removed_for_blocking=removed), 200
+
+), sent=sent, failed=failed), 200
 
     # Mini App role-based administration. All permissions are verified server-side
     # from Telegram-signed initData; browser-supplied role names are never trusted.
