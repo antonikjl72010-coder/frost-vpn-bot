@@ -95,6 +95,18 @@ def init_db():
             if column not in columns:
                 connection.execute(statement)
 
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS admin_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                details TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+
 
 def main_menu_keyboard():
     """Build the main inline navigation menu."""
@@ -560,6 +572,132 @@ def create_api_app():
                 "used_bytes": int(row["used_bytes"] or 0),
                 "record_type": "test",
             }
+        }), 200
+
+    @api.route("/admin/users/<int:user_id>/subscription", methods=["POST", "OPTIONS"])
+    def admin_update_test_subscription(user_id):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        if not os.getenv("FROST_ADMIN_TOKEN"):
+            return jsonify({"error": "admin_not_configured"}), 503
+        if not admin_authorized():
+            return jsonify({"error": "unauthorized"}), 401
+
+        body = request.get_json(silent=True) or {}
+        action = body.get("action")
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+
+        with db_connection() as connection:
+            row = connection.execute(
+                "SELECT active, expires_at FROM users WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if row is None:
+                return jsonify({"error": "user_not_found"}), 404
+
+            old_state = {
+                "active": bool(row["active"]),
+                "expires_at": row["expires_at"],
+            }
+
+            if action == "activate":
+                connection.execute(
+                    "UPDATE users SET active = 1 WHERE user_id = ?",
+                    (user_id,),
+                )
+                details = {"before": old_state, "after": {"active": True}}
+            elif action == "deactivate":
+                connection.execute(
+                    "UPDATE users SET active = 0 WHERE user_id = ?",
+                    (user_id,),
+                )
+                details = {"before": old_state, "after": {"active": False}}
+            elif action == "extend_days":
+                try:
+                    days = int(body.get("days", 0))
+                except (TypeError, ValueError):
+                    return jsonify({"error": "invalid_days"}), 400
+                if days < 1 or days > 365:
+                    return jsonify({"error": "days_out_of_range"}), 400
+                base = now
+                if row["expires_at"]:
+                    try:
+                        current_expiry = datetime.fromisoformat(row["expires_at"])
+                        if current_expiry.tzinfo is None:
+                            current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+                        if current_expiry > base:
+                            base = current_expiry
+                    except ValueError:
+                        return jsonify({"error": "invalid_existing_expiry"}), 409
+                new_expiry = (base + timedelta(days=days)).isoformat()
+                connection.execute(
+                    """
+                    UPDATE users SET active = 1, expires_at = ?,
+                        plan = CASE WHEN plan = 'free' THEN 'trial' ELSE plan END
+                    WHERE user_id = ?
+                    """,
+                    (new_expiry, user_id),
+                )
+                details = {
+                    "before": old_state,
+                    "after": {"active": True, "expires_at": new_expiry},
+                    "days_added": days,
+                }
+            else:
+                return jsonify({"error": "unknown_action"}), 400
+
+            connection.execute(
+                """
+                INSERT INTO admin_audit (action, user_id, details, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (action, user_id, json.dumps(details, ensure_ascii=False), now_text),
+            )
+
+            updated = connection.execute(
+                "SELECT active, plan, started_at, expires_at FROM users WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+
+        return jsonify({
+            "ok": True,
+            "user": {
+                "user_id": user_id,
+                "active": bool(updated["active"]),
+                "plan": updated["plan"] or "free",
+                "started_at": updated["started_at"],
+                "expires_at": updated["expires_at"],
+            },
+        }), 200
+
+    @api.route("/admin/audit", methods=["GET", "OPTIONS"])
+    def admin_audit():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        if not os.getenv("FROST_ADMIN_TOKEN"):
+            return jsonify({"error": "admin_not_configured"}), 503
+        if not admin_authorized():
+            return jsonify({"error": "unauthorized"}), 401
+
+        with db_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, action, user_id, details, created_at
+                FROM admin_audit ORDER BY id DESC LIMIT 100
+                """
+            ).fetchall()
+        return jsonify({
+            "events": [
+                {
+                    "id": row["id"],
+                    "action": row["action"],
+                    "user_id": row["user_id"],
+                    "details": json.loads(row["details"]),
+                    "created_at": row["created_at"],
+                }
+                for row in rows
+            ]
         }), 200
 
     @api.route("/webapp/me", methods=["POST", "OPTIONS"])
