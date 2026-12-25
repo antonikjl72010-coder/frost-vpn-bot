@@ -10,7 +10,7 @@ from html import escape
 import secrets
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from telegram import (
     InlineKeyboardButton,
@@ -257,37 +257,54 @@ async def subscribe(
 
     with db_connection() as connection:
         row = connection.execute(
-            "SELECT token, active FROM users WHERE user_id = ?",
+            "SELECT token, active, started_at, expires_at FROM users WHERE user_id = ?",
             (user_id,),
         ).fetchone()
 
+        if row is not None and row["expires_at"]:
+            expiry = datetime.fromisoformat(row["expires_at"])
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            if expiry <= datetime.now(timezone.utc):
+                await update.message.reply_text(
+                    "⏳ Бесплатный пробный период уже закончился. "
+                    "Повторно активировать его нельзя."
+                )
+                return
+
         if row is not None:
             token = row["token"] or secrets.token_urlsafe(32)
+            started_at = row["started_at"] or now
+            expiry_at = row["expires_at"] or (
+                datetime.now(timezone.utc) + timedelta(days=14)
+            ).isoformat()
             connection.execute(
                 """
                 UPDATE users
-                SET token = ?,
-                    active = 1,
-                    plan = 'free',
-                    started_at = COALESCE(started_at, ?)
+                SET token = ?, active = 1, plan = 'trial',
+                    started_at = ?, expires_at = ?
                 WHERE user_id = ?
                 """,
-                (token, now, user_id),
+                (token, started_at, expiry_at, user_id),
             )
         else:
             token = secrets.token_urlsafe(32)
+            expiry_at = (
+                datetime.now(timezone.utc) + timedelta(days=14)
+            ).isoformat()
             connection.execute(
                 """
-                INSERT INTO users (user_id, token, active, plan, started_at)
-                VALUES (?, ?, 1, 'free', ?)
+                INSERT INTO users
+                    (user_id, token, active, plan, started_at, expires_at)
+                VALUES (?, ?, 1, 'trial', ?, ?)
                 """,
-                (user_id, token, now),
+                (user_id, token, now, expiry_at),
             )
 
     await update.message.reply_text(
-        "❄️ Тестовый код Frost VPN:\n"
-        f"{token}\n\n"
-        "⚠️ Это не VPN-ссылка. Реальный VPN-сервер пока не подключён."
+        "❄️ Frost VPN — бесплатный пробный период на 14 дней активирован!\n"
+        f"Действует до: {expiry_at}\n\n"
+        "⚠️ Это тестовая запись, не VPN-ссылка: VPN-сервер пока не подключён."
     )
 
 
@@ -522,6 +539,12 @@ def create_api_app():
             active = bool(row["active"])
             plan = row["plan"] or "free"
             expires_at = row["expires_at"]
+            if expires_at:
+                expiry = datetime.fromisoformat(expires_at)
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                if expiry <= datetime.now(timezone.utc):
+                    active = False
             quota_gb = int(row["quota_gb"] or 30)
             used_bytes = int(row["used_bytes"] or 0)
 
