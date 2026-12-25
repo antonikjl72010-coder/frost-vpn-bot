@@ -1,4 +1,4 @@
-"""Telegram bot entry point for Frost VPN."""
+"""Telegram bot entry point for ForestVPN."""
 
 import os
 import asyncio
@@ -307,7 +307,7 @@ async def start(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    """Show the branded Frost VPN welcome screen."""
+    """Show the branded ForestVPN welcome screen."""
     if update.message is None:
         return
 
@@ -323,23 +323,15 @@ async def start(
             """, (profile.id, profile.username, profile.first_name, profile.last_name, datetime.now(timezone.utc).isoformat()))
     first_name = escape(update.effective_user.first_name if update.effective_user else "друг")
     welcome = (
-        "❄️ <b>F R O S T   V P N</b>  <code>4.3</code>\n"
-        "<i>Свобода. Простота. Твой цифровой мир.</i>\n\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        f"Привет, <b>{first_name}</b>! 👋\n\n"
-        "Добро пожаловать в <b>Frost VPN</b> — "
-        "единый центр управления твоим аккаунтом.\n\n"
-        "💠 <b>Личный кабинет</b>\n"
-        "<i>Профиль и управление подпиской</i>\n\n"
-        "📡 <b>Состояние сервисов</b>\n"
-        "<i>Проверка доступности компонентов</i>\n\n"
-        "💎 <b>Тарифы и подписка</b>\n"
-        "<i>Информация о доступном тарифе</i>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        "🧊 <b>Frost VPN — технологии в холодном стиле.</b>\n"
-        "<i>Сейчас проект работает в тестовом режиме: "
-        "VPN-сервер ещё не подключён.</i>\n\n"
-        "<b>Выбери, с чего начнём:</b>"
+        "🌲 <b>FORESTVPN</b>  <code>V5.0</code>\\n"
+        "━━━━━━━━━━━━━━━━━━━━\\n\\n"
+        f"Привет, <b>{first_name}</b>! 👋\\n\\n"
+        "Добро пожаловать в новый личный кабинет ForestVPN.\\n\\n"
+        "💎 Управляй подпиской и тарифами\\n"
+        "👤 Проверяй свой профиль\\n"
+        "🛟 Обращайся в поддержку через приложение\\n\\n"
+        "━━━━━━━━━━━━━━━━━━━━\\n"
+        "<i>Выбери раздел в меню ниже.</i>"
     )
     await update.message.reply_text(
         welcome,
@@ -362,7 +354,7 @@ async def menu_callback(
 
     if section == "status":
         message = (
-            "📡 <b>FROST VPN / СОСТОЯНИЕ</b>\n"
+            "📡 <b>FORESTVPN / СОСТОЯНИЕ</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             "🟢 <b>Telegram-бот</b>\n"
             "<i>Обработчик команд доступен</i>\n\n"
@@ -377,7 +369,7 @@ async def menu_callback(
         )
     elif section == "subscription":
         message = (
-            "💎 <b>FROST VPN / ПОДПИСКА</b>\n"
+            "💎 <b>FORESTVPN / ПОДПИСКА</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             "❄️ <b>Frost Trial</b>\n"
             "<i>Бесплатный пробный период на 14 дней</i>\n\n"
@@ -393,7 +385,7 @@ async def menu_callback(
         user = query.from_user
         username = f"@{user.username}" if user.username else "не указан"
         message = (
-            "👤 <b>FROST VPN / ПРОФИЛЬ</b>\n"
+            "👤 <b>FORESTVPN / ПРОФИЛЬ</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             f"Привет, <b>{escape(user.first_name)}</b>!\n\n"
             "🪪 <b>ТВОИ ДАННЫЕ</b>\n"
@@ -405,7 +397,7 @@ async def menu_callback(
         )
     else:
         message = (
-            "🧊 <b>FROST VPN / ЦЕНТР ПОМОЩИ</b>\n"
+            "🧊 <b>FORESTVPN / ЦЕНТР ПОМОЩИ</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             "Нужна помощь? Вот основные команды:\n\n"
             "🏠 /start — главное меню\n"
@@ -433,7 +425,7 @@ async def status(
         return
 
     await update.message.reply_text(
-        f"📡 <b>FROST VPN • {APP_VERSION}</b>\n\n"
+        f"📡 <b>FORESTVPN • {APP_VERSION}</b>\n\n"
         "🟢 Telegram-бот: работает\n"
         "🟢 Mini App: опубликован\n"
         "🔴 VPN-сервер: не подключён\n\n"
@@ -509,7 +501,7 @@ async def subscribe(
     )
 
     await update.message.reply_text(
-        "❄️ Frost VPN — бесплатный пробный период на 14 дней активирован!\n"
+        "❄️ ForestVPN — бесплатный пробный период на 14 дней активирован!\n"
         f"Действует до: {expiry_at}\n\n"
         "⚠️ Это тестовая запись, не VPN-ссылка: VPN-сервер пока не подключён."
     )
@@ -562,7 +554,7 @@ async def cancel_subscription(
         update.effective_user.id,
         "subscription",
         "Подписка отключена",
-        "Тестовая запись Frost VPN отключена."
+        "Тестовая запись ForestVPN отключена."
     )
     await update.message.reply_text("Тестовая подписка отключена.")
 
@@ -629,9 +621,9 @@ async def admin_invitation_callback(update: Update, context: ContextTypes.DEFAUL
                         VALUES (?, ?, ?)
                     """, (user_id, invite["created_by"], now_text))
                     result_text = (
-                        "❄️ <b>FROST VPN</b>\n\n"
+                        "❄️ <b>FORESTVPN</b>\n\n"
                         "✅ <b>Приглашение принято!</b>\n"
-                        "Тебе выданы права администратора Frost VPN. "
+                        "Тебе выданы права администратора ForestVPN. "
                         "Открой Mini App заново, чтобы увидеть панель управления."
                     )
     await query.edit_message_text(result_text, parse_mode=ParseMode.HTML)
@@ -675,7 +667,7 @@ def verify_telegram_init_data(init_data: str):
 
 
 def create_api_app():
-    """Create the HTTP API used by the Frost VPN Mini App."""
+    """Create the HTTP API used by the ForestVPN Mini App."""
     api = Flask(__name__)
 
     @api.after_request
@@ -694,7 +686,7 @@ def create_api_app():
             return ("", 204)
         return jsonify({
             "status": "ok",
-            "service": "Frost VPN API",
+            "service": "ForestVPN API",
             "vpn_server": "not_connected",
         }), 200
 
@@ -1311,6 +1303,63 @@ def create_api_app():
             count = c.execute("SELECT COUNT(*) FROM app_presence WHERE seen_at >= ?", ((now-timedelta(seconds=90)).isoformat(),)).fetchone()[0]
         return jsonify(online=count)
 
+
+    @api.route("/webapp/admin/support", methods=["POST", "OPTIONS"])
+    def admin_support():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        body = request.get_json(silent=True) or {}
+        with db_connection() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, reply TEXT, replied_at TEXT)")
+            if not body.get("ticket"):
+                rows = c.execute("SELECT * FROM support_tickets ORDER BY id DESC LIMIT 100").fetchall()
+                return jsonify(tickets=[dict(r) for r in rows])
+            try:
+                ticket = int(body["ticket"])
+            except (ValueError, TypeError):
+                return jsonify(error="invalid_ticket"), 400
+            row = c.execute("SELECT * FROM support_tickets WHERE id=?", (ticket,)).fetchone()
+        answer = str(body.get("answer", "")).strip()
+        if not row or not 1 <= len(answer) <= 1500:
+            return jsonify(error="invalid_ticket_or_answer"), 400
+        try:
+            payload = {"chat_id": row["user_id"], "text": f"🛟 ForestVPN · Ответ поддержки #{ticket}\\n\\n{answer}"}
+            req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
+            with urlopen(req, timeout=12) as response:
+                if not json.loads(response.read()).get("ok"):
+                    raise RuntimeError("delivery")
+        except Exception:
+            return jsonify(error="delivery_failed"), 502
+        with db_connection() as c:
+            c.execute("UPDATE support_tickets SET reply=?, replied_at=? WHERE id=?", (answer, datetime.now(timezone.utc).isoformat(), ticket))
+        return jsonify(ok=True)
+
+    @api.route("/webapp/admin/news", methods=["POST", "OPTIONS"])
+    def admin_news():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("owner")
+        if error:
+            return error
+        message = str((request.get_json(silent=True) or {}).get("message", "")).strip()
+        if not 1 <= len(message) <= 2000:
+            return jsonify(error="invalid_message"), 400
+        destination = os.getenv("FROST_ADMIN_NEWS_CHAT_ID")
+        if not destination:
+            return jsonify(error="news_channel_not_configured"), 503
+        try:
+            payload = {"chat_id": destination, "text": "📢 ForestVPN · Новости администрации\\n\\n" + message}
+            req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
+            with urlopen(req, timeout=12) as response:
+                if not json.loads(response.read()).get("ok"):
+                    raise RuntimeError("delivery")
+        except Exception:
+            return jsonify(error="delivery_failed"), 502
+        return jsonify(ok=True)
+
     # Mini App role-based administration. All permissions are verified server-side
     # from Telegram-signed initData; browser-supplied role names are never trusted.
     def miniapp_actor():
@@ -1363,11 +1412,11 @@ def create_api_app():
             raise RuntimeError("bot_token_missing")
         safe_name = escape(target_name or "пользователь")
         text = (
-            "❄️ <b>FROST VPN</b>\n"
+            "❄️ <b>FORESTVPN</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "🛡️ <b>ПЕРСОНАЛЬНОЕ ПРИГЛАШЕНИЕ</b>\n\n"
             f"Привет, <b>{safe_name}</b>!\n"
-            "Владелец Frost VPN приглашает тебя стать <b>администратором проекта</b>.\n\n"
+            "Владелец ForestVPN приглашает тебя стать <b>администратором проекта</b>.\n\n"
             "🎟️ <b>ТВОЙ ПЕРСОНАЛЬНЫЙ КОД</b>\n"
             f"<code>{code}</code>\n\n"
             "⏳ Срок действия: <b>7 дней</b>\n"
@@ -1978,7 +2027,7 @@ def run_api():
     """Run the Mini App API alongside Telegram polling."""
     port = int(os.getenv("PORT", os.getenv("SERVER_PORT", "8080")))
     api = create_api_app()
-    print(f"Frost VPN API is starting on port {port}.")
+    print(f"ForestVPN API is starting on port {port}.")
     api.run(host="0.0.0.0", port=port, threaded=True, use_reloader=False)
 
 
@@ -2037,7 +2086,7 @@ def main():
     from threading import Thread
     Thread(target=run_api, daemon=True).start()
 
-    print("Frost VPN Telegram bot is starting (polling).")
+    print("ForestVPN Telegram bot is starting (polling).")
     # Python 3.14 no longer creates a default event loop implicitly.
     # python-telegram-bot 21.x run_polling() expects one to exist.
     loop = asyncio.new_event_loop()
