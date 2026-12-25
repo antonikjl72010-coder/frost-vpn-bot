@@ -192,6 +192,9 @@ def init_db():
                 created_at TEXT NOT NULL
             )
         """)
+        admin_columns = {row["name"] for row in connection.execute("PRAGMA table_info(app_admins)").fetchall()}
+        if "role" not in admin_columns:
+            connection.execute("ALTER TABLE app_admins ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS admin_invitations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1537,13 +1540,23 @@ def create_api_app():
             return user, "owner"
         with db_connection() as connection:
             row = connection.execute(
-                "SELECT 1 FROM app_admins WHERE user_id = ?", (user["id"],)
+                "SELECT role FROM app_admins WHERE user_id = ?", (user["id"],)
             ).fetchone()
-        return user, ("admin" if row else "user")
+        return user, (row["role"] if row else "user")
+
+    ADMIN_RANKS = {
+        "trainee": {"title": "Стажёр", "level": 1},
+        "moderator": {"title": "Модератор", "level": 2},
+        "admin": {"title": "Администратор", "level": 3},
+        "senior_admin": {"title": "Старший администратор", "level": 4},
+        "deputy_owner": {"title": "Заместитель владельца", "level": 5},
+        "owner": {"title": "Владелец", "level": 6},
+        "user": {"title": "Пользователь", "level": 0},
+    }
 
     def require_role(minimum):
         user, role = miniapp_actor()
-        levels = {"user": 0, "admin": 1, "owner": 2}
+        levels = {key: value["level"] for key, value in ADMIN_RANKS.items()}
         if user is None:
             return None, (jsonify({"error": "invalid_or_expired_init_data"}), 401)
         if levels.get(role, 0) < levels[minimum]:
@@ -1956,22 +1969,27 @@ def create_api_app():
             owner_id = int(os.getenv("FROST_OWNER_ID", "0") or 0)
             if target_id <= 0 or target_id == owner_id:
                 return jsonify({"error": "invalid_admin_id"}), 400
+            rank = str(body.get("role", "admin")).strip()
+            if rank not in ADMIN_RANKS or rank in ("user", "owner"):
+                return jsonify({"error": "invalid_admin_rank"}), 400
             now = datetime.now(timezone.utc).isoformat()
             with db_connection() as connection:
                 connection.execute(
-                    "INSERT OR IGNORE INTO app_admins (user_id, added_by, created_at) VALUES (?, ?, ?)",
-                    (target_id, actor["id"], now),
+                    "INSERT INTO app_admins (user_id, added_by, created_at, role) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(user_id) DO UPDATE SET role=excluded.role",
+                    (target_id, actor["id"], now, rank),
                 )
-            return jsonify({"ok": True, "user_id": target_id}), 200
+            return jsonify({"ok": True, "user_id": target_id, "role": rank}), 200
         with db_connection() as connection:
             rows = connection.execute("""
-                SELECT a.user_id, a.added_by, a.created_at,
+                SELECT a.user_id, a.added_by, a.created_at, a.role,
                        p.username, p.first_name, p.last_name, p.photo_url
                 FROM app_admins a
                 LEFT JOIN telegram_profiles p ON p.user_id = a.user_id
                 ORDER BY a.created_at DESC
             """).fetchall()
-        return jsonify({"admins": [dict(row) for row in rows]}), 200
+        return jsonify({"admins": [dict(row) for row in rows],
+                        "ranks": {key: value["title"] for key, value in ADMIN_RANKS.items() if key not in ("user", "owner")}}), 200
 
     @api.route("/webapp/admin/admins/<int:target_id>", methods=["DELETE", "OPTIONS"])
     def webapp_remove_admin(target_id):
@@ -1980,9 +1998,30 @@ def create_api_app():
         auth, error = require_role("owner")
         if error:
             return error
+        if target_id == int(os.getenv("FROST_OWNER_ID", "0") or 0):
+            return jsonify({"error": "cannot_change_owner"}), 403
         with db_connection() as connection:
             connection.execute("DELETE FROM app_admins WHERE user_id = ?", (target_id,))
         return jsonify({"ok": True}), 200
+
+    @api.route("/webapp/admin/admins/<int:target_id>/rank", methods=["POST", "OPTIONS"])
+    def webapp_set_admin_rank(target_id):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("owner")
+        if error:
+            return error
+        if target_id == int(os.getenv("FROST_OWNER_ID", "0") or 0):
+            return jsonify({"error": "cannot_change_owner"}), 403
+        body = request.get_json(silent=True) or {}
+        rank = str(body.get("role", "")).strip()
+        if rank not in ADMIN_RANKS or rank in ("user", "owner"):
+            return jsonify({"error": "invalid_admin_rank"}), 400
+        with db_connection() as connection:
+            cursor = connection.execute("UPDATE app_admins SET role=? WHERE user_id=?", (rank, target_id))
+        if cursor.rowcount == 0:
+            return jsonify({"error": "admin_not_found"}), 404
+        return jsonify({"ok": True, "user_id": target_id, "role": rank}), 200
 
     @api.route("/webapp/admin/plans", methods=["GET", "POST", "OPTIONS"])
     def webapp_admin_plans():
