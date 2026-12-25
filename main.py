@@ -107,6 +107,34 @@ def init_db():
             """
         )
 
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS notification_preferences (
+                user_id INTEGER PRIMARY KEY,
+                telegram_enabled INTEGER NOT NULL DEFAULT 1,
+                app_enabled INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                category TEXT NOT NULL,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                read_at TEXT
+            )
+            """
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_notifications_user "
+            "ON notifications(user_id, id DESC)"
+        )
+
 
 def main_menu_keyboard():
     """Build the main inline navigation menu."""
@@ -698,6 +726,84 @@ def create_api_app():
                 }
                 for row in rows
             ]
+        }), 200
+
+    @api.route("/webapp/notifications", methods=["GET", "POST", "OPTIONS"])
+    def webapp_notifications():
+        if request.method == "OPTIONS":
+            return ("", 204)
+
+        body = request.get_json(silent=True) or {}
+        user = verify_telegram_init_data(
+            body.get("initData", "") if request.method == "POST"
+            else request.args.get("initData", "")
+        )
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+
+        user_id = user["id"]
+        now_text = datetime.now(timezone.utc).isoformat()
+
+        with db_connection() as connection:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO notification_preferences
+                    (user_id, telegram_enabled, app_enabled, updated_at)
+                VALUES (?, 1, 1, ?)
+                """,
+                (user_id, now_text),
+            )
+
+            if request.method == "POST":
+                preferences = body.get("preferences")
+                if not isinstance(preferences, dict):
+                    return jsonify({"error": "invalid_preferences"}), 400
+                telegram_enabled = preferences.get("telegram")
+                app_enabled = preferences.get("app")
+                if not isinstance(telegram_enabled, bool) or not isinstance(app_enabled, bool):
+                    return jsonify({"error": "preferences_must_be_boolean"}), 400
+                connection.execute(
+                    """
+                    UPDATE notification_preferences
+                    SET telegram_enabled = ?, app_enabled = ?, updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (int(telegram_enabled), int(app_enabled), now_text, user_id),
+                )
+
+            pref = connection.execute(
+                """
+                SELECT telegram_enabled, app_enabled
+                FROM notification_preferences WHERE user_id = ?
+                """,
+                (user_id,),
+            ).fetchone()
+            rows = connection.execute(
+                """
+                SELECT id, category, title, message, created_at, read_at
+                FROM notifications WHERE user_id = ?
+                ORDER BY id DESC LIMIT 50
+                """,
+                (user_id,),
+            ).fetchall()
+
+        return jsonify({
+            "preferences": {
+                "telegram": bool(pref["telegram_enabled"]),
+                "app": bool(pref["app_enabled"]),
+            },
+            "notifications": [
+                {
+                    "id": row["id"],
+                    "category": row["category"],
+                    "title": row["title"],
+                    "message": row["message"],
+                    "created_at": row["created_at"],
+                    "read": bool(row["read_at"]),
+                }
+                for row in rows
+            ],
+            "mode": "notification_center_ready_events_pending",
         }), 200
 
     @api.route("/webapp/me", methods=["POST", "OPTIONS"])
