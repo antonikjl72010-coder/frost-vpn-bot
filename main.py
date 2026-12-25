@@ -1,6 +1,7 @@
 """Telegram bot entry point for Frost VPN."""
 
 import os
+import asyncio
 import hashlib
 import hmac
 import json
@@ -955,6 +956,10 @@ def main():
     Thread(target=run_api, daemon=True).start()
 
     print("Frost VPN Telegram bot is starting (polling).")
+    # Python 3.14 no longer creates a default event loop implicitly.
+    # python-telegram-bot 21.x run_polling() expects one to exist.
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
     application.run_polling(drop_pending_updates=False)
 
 
