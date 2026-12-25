@@ -323,14 +323,14 @@ async def start(
             """, (profile.id, profile.username, profile.first_name, profile.last_name, datetime.now(timezone.utc).isoformat()))
     first_name = escape(update.effective_user.first_name if update.effective_user else "друг")
     welcome = (
-        "🌲 <b>FORESTVPN</b>  <code>V5.0</code>\\n"
-        "━━━━━━━━━━━━━━━━━━━━\\n\\n"
-        f"Привет, <b>{first_name}</b>! 👋\\n\\n"
-        "Добро пожаловать в новый личный кабинет ForestVPN.\\n\\n"
-        "💎 Управляй подпиской и тарифами\\n"
-        "👤 Проверяй свой профиль\\n"
-        "🛟 Обращайся в поддержку через приложение\\n\\n"
-        "━━━━━━━━━━━━━━━━━━━━\\n"
+        "🌲 <b>FORESTVPN</b>  <code>V5.0</code>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"Привет, <b>{first_name}</b>! 👋\n\n"
+        "Добро пожаловать в новый личный кабинет ForestVPN.\n\n"
+        "💎 Управляй подпиской и тарифами\n"
+        "👤 Проверяй свой профиль\n"
+        "🛟 Обращайся в поддержку через приложение\n\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
         "<i>Выбери раздел в меню ниже.</i>"
     )
     await update.message.reply_text(
@@ -1326,7 +1326,7 @@ def create_api_app():
         if not row or not 1 <= len(answer) <= 1500:
             return jsonify(error="invalid_ticket_or_answer"), 400
         try:
-            payload = {"chat_id": row["user_id"], "text": f"🛟 ForestVPN · Ответ поддержки #{ticket}\\n\\n{answer}"}
+            payload = {"chat_id": row["user_id"], "text": f"🛟 ForestVPN · Ответ поддержки #{ticket}\n\n{answer}"}
             req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
             with urlopen(req, timeout=12) as response:
                 if not json.loads(response.read()).get("ok"):
@@ -1351,7 +1351,7 @@ def create_api_app():
         if not destination:
             return jsonify(error="news_channel_not_configured"), 503
         try:
-            payload = {"chat_id": destination, "text": "📢 ForestVPN · Новости администрации\\n\\n" + message}
+            payload = {"chat_id": destination, "text": "📢 ForestVPN · Новости администрации\n\n" + message}
             req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
             with urlopen(req, timeout=12) as response:
                 if not json.loads(response.read()).get("ok"):
@@ -2052,7 +2052,7 @@ async def support_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Заявка не найдена.")
         return
     try:
-        await context.bot.send_message(chat_id=row["user_id"], text=f"🛟 ForestVPN · Ответ поддержки #{ticket}\\n\\n{answer}".replace("\\n", "\n"))
+        await context.bot.send_message(chat_id=row["user_id"], text=f"🛟 ForestVPN · Ответ поддержки #{ticket}\n\n{answer}")
     except Exception:
         await update.message.reply_text("Не удалось доставить ответ пользователю.")
         return
