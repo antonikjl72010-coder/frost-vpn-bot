@@ -341,16 +341,16 @@ async def start(
             """, (profile.id, profile.username, profile.first_name, profile.last_name, datetime.now(timezone.utc).isoformat()))
     first_name = escape(update.effective_user.first_name if update.effective_user else "друг")
     welcome = (
-        "❄️ <b>FROSTVPN</b>  <code>V6.0</code>\\n"
-        "━━━━━━━━━━━━━━━━━━━━\\n\\n"
-        f"Привет, <b>{first_name}</b>!\\n\\n"
+        "❄️ <b>FROSTVPN</b>  <code>V6.0</code>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"Привет, <b>{first_name}</b>!\n\n"
         "Твой кабинет FrostVPN: тарифы, профиль, "
-        "история тестовых платежей и центр поддержки.\\n\\n"
-        "💎 9 готовых тарифов — от Mini до Max\\n"
-        "🧩 Конструктор Frost Custom\\n"
-        "👤 Данные и статус аккаунта\\n"
-        "💬 Поддержка находится внутри приложения\\n\\n"
-        "━━━━━━━━━━━━━━━━━━━━\\n"
+        "история тестовых платежей и центр поддержки.\n\n"
+        "💎 9 готовых тарифов — от Mini до Max\n"
+        "🧩 Конструктор Frost Custom\n"
+        "👤 Данные и статус аккаунта\n"
+        "💬 Поддержка находится внутри приложения\n\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
         "⚠️ <i>Сейчас действует демонстрационный режим: "
         "реальные платежи и VPN-подключение недоступны.</i>"
     )
@@ -374,13 +374,13 @@ async def menu_callback(
 
     if section == "status":
         message = (
-            "📡 <b>FROSTVPN / СОСТОЯНИЕ СЕРВИСА</b>\\n"
-            "━━━━━━━━━━━━━━━━━━━━\\n\\n"
-            "🟢 <b>Telegram-бот</b> — доступен\\n"
-            "🟢 <b>Mini App</b> — опубликован\\n"
-            "🟡 <b>Панель управления</b> — доступна администраторам\\n"
-            "🔴 <b>VPN-сервер</b> — ещё не подключён\\n\\n"
-            "━━━━━━━━━━━━━━━━━━━━\\n"
+            "📡 <b>FROSTVPN / СОСТОЯНИЕ СЕРВИСА</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            "🟢 <b>Telegram-бот</b> — доступен\n"
+            "🟢 <b>Mini App</b> — опубликован\n"
+            "🟡 <b>Панель управления</b> — доступна администраторам\n"
+            "🔴 <b>VPN-сервер</b> — ещё не подключён\n\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
             "⚠️ <i>VPN-подключение и учёт трафика пока недоступны. "
             "Тарифы и платежи отображаются в демонстрационном режиме.</i>"
         )
@@ -399,14 +399,14 @@ async def menu_callback(
                 f'{plan["duration_days"]} дн. / {quota}'
             )
         message = (
-            "💎 <b>ТАРИФЫ FROSTVPN</b>\\n"
-            "━━━━━━━━━━━━━━━━━━━━\\n\\n"
-            + ("\\n".join(plan_lines) if plan_lines else "Тарифы временно недоступны.")
-            + "\\n\\n🧩 <b>Frost Custom</b>\\n"
-            "От 5 до 1000 ГБ и от 7 до 365 дней.\\n"
-            "Расчёт: 0,10 ₽ × ГБ × дни.\\n"
-            "Пример: 50 ГБ на 30 дней — 150 ₽.\\n\\n"
-            "━━━━━━━━━━━━━━━━━━━━\\n"
+            "💎 <b>ТАРИФЫ FROSTVPN</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            + ("\n".join(plan_lines) if plan_lines else "Тарифы временно недоступны.")
+            + "\n\n🧩 <b>Frost Custom</b>\n"
+            "От 5 до 1000 ГБ и от 7 до 365 дней.\n"
+            "Расчёт: 0,10 ₽ × ГБ × дни.\n"
+            "Пример: 50 ГБ на 30 дней — 150 ₽.\n\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
             "⚠️ <i>Цены приведены для демонстрации интерфейса. "
             "Реальная оплата не принимается, а выбор тарифа "
             "не активирует VPN-доступ. Открой приложение для просмотра тарифов.</i>"
@@ -415,27 +415,27 @@ async def menu_callback(
         user = query.from_user
         username = f"@{user.username}" if user.username else "не указан"
         message = (
-            "👤 <b>ТВОЙ ПРОФИЛЬ FROSTVPN</b>\\n"
-            "━━━━━━━━━━━━━━━━━━━━\\n\\n"
-            f"Привет, <b>{escape(user.first_name)}</b>!\\n\\n"
-            f"Имя: <b>{escape(user.first_name)}</b>\\n"
-            f"Username: <b>{escape(username)}</b>\\n"
-            f"Telegram ID: <code>{user.id}</code>\\n\\n"
+            "👤 <b>ТВОЙ ПРОФИЛЬ FROSTVPN</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"Привет, <b>{escape(user.first_name)}</b>!\n\n"
+            f"Имя: <b>{escape(user.first_name)}</b>\n"
+            f"Username: <b>{escape(username)}</b>\n"
+            f"Telegram ID: <code>{user.id}</code>\n\n"
             "Данные профиля получены непосредственно из Telegram."
         )
     else:
         message = (
-            "🧊 <b>ЦЕНТР ПОМОЩИ FROSTVPN</b>\\n"
-            "━━━━━━━━━━━━━━━━━━━━\\n\\n"
+            "🧊 <b>ЦЕНТР ПОМОЩИ FROSTVPN</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
             "Открой Mini App — там находятся раздел поддержки, "
-            "обращения и история ответов.\\n\\n"
-            "Основные команды бота:\\n"
-            "🏠 /start — главное меню\\n"
-            "💎 /subscribe — информация о тарифах\\n"
-            "📡 /status — состояние компонентов\\n"
-            "🪪 /my_subscription — статус тестовой записи\\n"
-            "⛔ /cancel_subscription — отключить тестовую запись\\n"
-            "❔ /help — список команд\\n\\n"
+            "обращения и история ответов.\n\n"
+            "Основные команды бота:\n"
+            "🏠 /start — главное меню\n"
+            "💎 /subscribe — информация о тарифах\n"
+            "📡 /status — состояние компонентов\n"
+            "🪪 /my_subscription — статус тестовой записи\n"
+            "⛔ /cancel_subscription — отключить тестовую запись\n"
+            "❔ /help — список команд\n\n"
             "⚠️ <i>Не отправляй пароли, коды входа и данные банковских карт.</i>"
         )
     await query.edit_message_text(
@@ -452,11 +452,11 @@ async def status(
     if update.message is None:
         return
     await update.message.reply_text(
-        f"📡 <b>FROSTVPN • {APP_VERSION}</b>\\n\\n"
-        "🟢 Telegram-бот: доступен\\n"
-        "🟢 Mini App: опубликован\\n"
-        "🟡 Админ-панель: доступна администраторам\\n"
-        "🔴 VPN-сервер: ещё не подключён\\n\\n"
+        f"📡 <b>FROSTVPN • {APP_VERSION}</b>\n\n"
+        "🟢 Telegram-бот: доступен\n"
+        "🟢 Mini App: опубликован\n"
+        "🟡 Админ-панель: доступна администраторам\n"
+        "🔴 VPN-сервер: ещё не подключён\n\n"
         "<i>VPN-трафик и реальные подключения пока недоступны. "
         "Тарифы и платежи отображаются в демонстрационном режиме.</i>",
         parse_mode=ParseMode.HTML,
@@ -473,9 +473,9 @@ async def subscribe(
     if update.message is None:
         return
     await update.message.reply_text(
-        "💎 <b>Тарифы FrostVPN</b>\\n\\n"
+        "💎 <b>Тарифы FrostVPN</b>\n\n"
         "Открой приложение, чтобы посмотреть все 9 тарифов "
-        "и конструктор Frost Custom.\\n\\n"
+        "и конструктор Frost Custom.\n\n"
         "⚠️ Сейчас это демонстрационный каталог: "
         "реальная оплата не принимается, а VPN-сервер не подключён. "
         "Команда не создаёт и не активирует подписку.",
@@ -545,14 +545,14 @@ async def help_command(
     if update.message is None:
         return
     await update.message.reply_text(
-        "❄️ FROSTVPN — команды\\n\\n"
-        "/start — главное меню и вход в приложение\\n"
-        "/subscribe — информация о тарифах\\n"
-        "/status — состояние сервисов\\n"
-        "/my_subscription — статус старой тестовой записи\\n"
-        "/cancel_subscription — отключить тестовую запись\\n"
-        "/help — список команд\\n\\n"
-        "Актуальные разделы, тарифы и центр поддержки находятся в Mini App.\\n"
+        "❄️ FROSTVPN — команды\n\n"
+        "/start — главное меню и вход в приложение\n"
+        "/subscribe — информация о тарифах\n"
+        "/status — состояние сервисов\n"
+        "/my_subscription — статус старой тестовой записи\n"
+        "/cancel_subscription — отключить тестовую запись\n"
+        "/help — список команд\n\n"
+        "Актуальные разделы, тарифы и центр поддержки находятся в Mini App.\n"
         "Реальные платежи и VPN-подключение пока недоступны."
     )
 
