@@ -37,7 +37,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "5.0"
+APP_VERSION = "6.0"
 
 
 @contextmanager
@@ -307,19 +307,16 @@ def init_db():
 
 
 def main_menu_keyboard():
-    """Build the main inline navigation menu."""
+    """Build the refreshed FrostVPN inline navigation menu."""
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton(
-            "❄️ Открыть личный кабинет",
-            web_app=WebAppInfo(url=APP_URL),
-        )],
+        [InlineKeyboardButton("❄️ Открыть FrostVPN", web_app=WebAppInfo(url=APP_URL))],
         [
-            InlineKeyboardButton("💎 Подписка", callback_data="menu:subscription"),
-            InlineKeyboardButton("📡 Статус", callback_data="menu:status"),
+            InlineKeyboardButton("💎 Тарифы", callback_data="menu:subscription"),
+            InlineKeyboardButton("📡 Состояние", callback_data="menu:status"),
         ],
         [
             InlineKeyboardButton("👤 Профиль", callback_data="menu:profile"),
-            InlineKeyboardButton("❔ Помощь", callback_data="menu:help"),
+            InlineKeyboardButton("🧊 Центр помощи", callback_data="menu:help"),
         ],
     ])
 
@@ -344,15 +341,18 @@ async def start(
             """, (profile.id, profile.username, profile.first_name, profile.last_name, datetime.now(timezone.utc).isoformat()))
     first_name = escape(update.effective_user.first_name if update.effective_user else "друг")
     welcome = (
-        "🌲 <b>FROSTVPN</b>  <code>V5.0</code>\n"
+        "❄️ <b>FROSTVPN</b>  <code>V6.0</code>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"Привет, <b>{first_name}</b>! 👋\n\n"
-        "Добро пожаловать в новый личный кабинет FrostVPN.\n\n"
-        "💎 Управляй подпиской и тарифами\n"
-        "👤 Проверяй свой профиль\n"
-        "🛟 Обращайся в поддержку через приложение\n\n"
+        f"Привет, <b>{first_name}</b>!\n\n"
+        "Твой кабинет FrostVPN: тарифы, профиль, "
+        "история тестовых платежей и центр поддержки.\n\n"
+        "💎 9 готовых тарифов — от Mini до Max\n"
+        "🧩 Конструктор Frost Custom\n"
+        "👤 Данные и статус аккаунта\n"
+        "💬 Поддержка находится внутри приложения\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "<i>Выбери раздел в меню ниже.</i>"
+        "⚠️ <i>Сейчас действует демонстрационный режим: "
+        "реальные платежи и VPN-подключение недоступны.</i>"
     )
     await update.message.reply_text(
         welcome,
@@ -365,72 +365,79 @@ async def menu_callback(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    """Handle the branded inline navigation menu."""
+    """Handle the refreshed FrostVPN menu."""
     query = update.callback_query
     if query is None:
         return
-
     await query.answer()
     section = query.data.partition(":")[2]
 
     if section == "status":
         message = (
-            "📡 <b>FROSTVPN / СОСТОЯНИЕ</b>\n"
+            "📡 <b>FROSTVPN / СОСТОЯНИЕ СЕРВИСА</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "🟢 <b>Telegram-бот</b>\n"
-            "<i>Обработчик команд доступен</i>\n\n"
-            "🟢 <b>Mini App</b>\n"
-            "<i>Веб-приложение опубликовано</i>\n\n"
-            "🔴 <b>VPN-сервер</b>\n"
-            "<i>Пока не подключён</i>\n\n"
+            "🟢 <b>Telegram-бот</b> — доступен\n"
+            "🟢 <b>Mini App</b> — опубликован\n"
+            "🟡 <b>Панель управления</b> — доступна администраторам\n"
+            "🔴 <b>VPN-сервер</b> — ещё не подключён\n\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "⚠️ <i>VPN-подключение и реальный учёт трафика "
-            "пока недоступны. Этот экран показывает состояние "
-            "компонентов проекта, а не активное VPN-соединение.</i>"
+            "⚠️ <i>VPN-подключение и учёт трафика пока недоступны. "
+            "Тарифы и платежи отображаются в демонстрационном режиме.</i>"
         )
     elif section == "subscription":
+        with db_connection() as connection:
+            plans = connection.execute(
+                """SELECT title, price_rub, duration_days, quota_gb
+                   FROM subscription_plans WHERE active=1
+                   ORDER BY price_rub ASC"""
+            ).fetchall()
+        plan_lines = []
+        for plan in plans:
+            quota = "1 ТБ" if plan["quota_gb"] >= 1024 else f'{plan["quota_gb"]} ГБ'
+            plan_lines.append(
+                f'• <b>{escape(plan["title"])}</b> — {plan["price_rub"]} ₽ / '
+                f'{plan["duration_days"]} дн. / {quota}'
+            )
         message = (
-            "💎 <b>FROSTVPN / ПОДПИСКА</b>\n"
+            "💎 <b>ТАРИФЫ FROSTVPN</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "❄️ <b>Frost Trial</b>\n"
-            "<i>Бесплатный пробный период на 14 дней</i>\n\n"
-            "Стоимость: <b>0 ₽</b>\n"
-            "Лимит в интерфейсе: <b>30 ГБ</b>\n"
-            "Статус: <b>тестовый режим</b>\n\n"
+            + ("\n".join(plan_lines) if plan_lines else "Тарифы временно недоступны.")
+            + "\n\n🧩 <b>Frost Custom</b>\n"
+            "От 5 до 1000 ГБ и от 7 до 365 дней.\n"
+            "Расчёт: 0,10 ₽ × ГБ × дни.\n"
+            "Пример: 50 ГБ на 30 дней — 150 ₽.\n\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "⚠️ <i>Параметры тарифа демонстрационные. "
-            "VPN-сервер не подключён, поэтому услуга ещё "
-            "не предоставляет VPN-доступ.</i>"
+            "⚠️ <i>Цены приведены для демонстрации интерфейса. "
+            "Реальная оплата не принимается, а выбор тарифа "
+            "не активирует VPN-доступ. Открой приложение для просмотра тарифов.</i>"
         )
     elif section == "profile":
         user = query.from_user
         username = f"@{user.username}" if user.username else "не указан"
         message = (
-            "👤 <b>FROSTVPN / ПРОФИЛЬ</b>\n"
+            "👤 <b>ТВОЙ ПРОФИЛЬ FROSTVPN</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             f"Привет, <b>{escape(user.first_name)}</b>!\n\n"
-            "🪪 <b>ТВОИ ДАННЫЕ</b>\n"
             f"Имя: <b>{escape(user.first_name)}</b>\n"
             f"Username: <b>{escape(username)}</b>\n"
             f"Telegram ID: <code>{user.id}</code>\n\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "<i>Данные профиля получены из Telegram.</i>"
+            "Данные профиля получены непосредственно из Telegram."
         )
     else:
         message = (
-            "🧊 <b>FROSTVPN / ЦЕНТР ПОМОЩИ</b>\n"
+            "🧊 <b>ЦЕНТР ПОМОЩИ FROSTVPN</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "Нужна помощь? Вот основные команды:\n\n"
+            "Открой Mini App — там находятся раздел поддержки, "
+            "обращения и история ответов.\n\n"
+            "Основные команды бота:\n"
             "🏠 /start — главное меню\n"
-            "📡 /status — состояние сервисов\n"
-            "💎 /subscribe — создать тестовую запись\n"
-            "🪪 /my_subscription — посмотреть запись\n"
-            "⛔ /cancel_subscription — отключить запись\n"
+            "💎 /subscribe — информация о тарифах\n"
+            "📡 /status — состояние компонентов\n"
+            "🪪 /my_subscription — статус тестовой записи\n"
+            "⛔ /cancel_subscription — отключить тестовую запись\n"
             "❔ /help — список команд\n\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "<i>Если возникла проблема, напиши администрации проекта.</i>"
+            "⚠️ <i>Не отправляй пароли, коды входа и данные банковских карт.</i>"
         )
-
     await query.edit_message_text(
         message,
         parse_mode=ParseMode.HTML,
@@ -441,91 +448,41 @@ async def status(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    """Show the current service status without claiming VPN is online."""
+    """Show accurate current component status."""
     if update.message is None:
         return
-
     await update.message.reply_text(
         f"📡 <b>FROSTVPN • {APP_VERSION}</b>\n\n"
-        "🟢 Telegram-бот: работает\n"
+        "🟢 Telegram-бот: доступен\n"
         "🟢 Mini App: опубликован\n"
-        "🔴 VPN-сервер: не подключён\n\n"
-        "<i>Реальное VPN-подключение и учёт трафика пока недоступны.</i>",
+        "🟡 Админ-панель: доступна администраторам\n"
+        "🔴 VPN-сервер: ещё не подключён\n\n"
+        "<i>VPN-трафик и реальные подключения пока недоступны. "
+        "Тарифы и платежи отображаются в демонстрационном режиме.</i>",
         parse_mode=ParseMode.HTML,
         reply_markup=main_menu_keyboard(),
     )
+
 
 
 async def subscribe(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    """Create or reactivate a clearly labelled test subscription."""
-    if update.message is None or update.effective_user is None:
+    """Show the current catalogue; plan selection is handled in the Mini App."""
+    if update.message is None:
         return
-
-    user_id = update.effective_user.id
-    now = datetime.now(timezone.utc).isoformat()
-
-    with db_connection() as connection:
-        row = connection.execute(
-            "SELECT token, active, started_at, expires_at FROM users WHERE user_id = ?",
-            (user_id,),
-        ).fetchone()
-
-        if row is not None and row["expires_at"]:
-            expiry = datetime.fromisoformat(row["expires_at"])
-            if expiry.tzinfo is None:
-                expiry = expiry.replace(tzinfo=timezone.utc)
-            if expiry <= datetime.now(timezone.utc):
-                await update.message.reply_text(
-                    "⏳ Бесплатный пробный период уже закончился. "
-                    "Повторно активировать его нельзя."
-                )
-                return
-
-        if row is not None:
-            token = row["token"] or secrets.token_urlsafe(32)
-            started_at = row["started_at"] or now
-            expiry_at = row["expires_at"] or (
-                datetime.now(timezone.utc) + timedelta(days=14)
-            ).isoformat()
-            connection.execute(
-                """
-                UPDATE users
-                SET token = ?, active = 1, plan = 'trial',
-                    started_at = ?, expires_at = ?
-                WHERE user_id = ?
-                """,
-                (token, started_at, expiry_at, user_id),
-            )
-        else:
-            token = secrets.token_urlsafe(32)
-            expiry_at = (
-                datetime.now(timezone.utc) + timedelta(days=14)
-            ).isoformat()
-            connection.execute(
-                """
-                INSERT INTO users
-                    (user_id, token, active, plan, started_at, expires_at)
-                VALUES (?, ?, 1, 'trial', ?, ?)
-                """,
-                (user_id, token, now, expiry_at),
-            )
-
-    await send_user_notification(
-        context.bot,
-        user_id,
-        "subscription",
-        "❄️ Frost Trial активирован",
-        "Тестовая запись создана на 14 дней. Это не означает, что VPN-сервер уже подключён."
-    )
-
     await update.message.reply_text(
-        "❄️ FrostVPN — бесплатный пробный период на 14 дней активирован!\n"
-        f"Действует до: {expiry_at}\n\n"
-        "⚠️ Это тестовая запись, не VPN-ссылка: VPN-сервер пока не подключён."
+        "💎 <b>Тарифы FrostVPN</b>\n\n"
+        "Открой приложение, чтобы посмотреть все 9 тарифов "
+        "и конструктор Frost Custom.\n\n"
+        "⚠️ Сейчас это демонстрационный каталог: "
+        "реальная оплата не принимается, а VPN-сервер не подключён. "
+        "Команда не создаёт и не активирует подписку.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=main_menu_keyboard(),
     )
+
 
 
 async def my_subscription(
@@ -584,17 +541,21 @@ async def help_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    """List available bot commands."""
+    """List current public bot commands."""
     if update.message is None:
         return
-
     await update.message.reply_text(
-        "/start — открыть приложение\n"
-        "/status — статус сервисов\n"
-        "/subscribe — активировать бесплатный тест на 14 дней\n"
-        "/my_subscription — моя подписка\n"
-        "/cancel_subscription — отключить тестовую подписку"
+        "❄️ FROSTVPN — команды\n\n"
+        "/start — главное меню и вход в приложение\n"
+        "/subscribe — информация о тарифах\n"
+        "/status — состояние сервисов\n"
+        "/my_subscription — статус старой тестовой записи\n"
+        "/cancel_subscription — отключить тестовую запись\n"
+        "/help — список команд\n\n"
+        "Актуальные разделы, тарифы и центр поддержки находятся в Mini App.\n"
+        "Реальные платежи и VPN-подключение пока недоступны."
     )
+
 
 
 
