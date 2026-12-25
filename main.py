@@ -3,6 +3,7 @@
 import os
 import secrets
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from telegram import (
@@ -22,13 +23,19 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
+APP_VERSION = "4.3"
 
 
+@contextmanager
 def db_connection():
-    """Return a SQLite connection with named-column access."""
+    """Open a SQLite connection and always close it."""
     connection = sqlite3.connect(DB_PATH, timeout=30)
     connection.row_factory = sqlite3.Row
-    return connection
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def init_db():
