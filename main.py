@@ -2431,7 +2431,8 @@ def evaluate_admin_promotion(user_id):
         warnings = c.execute("""
             SELECT COUNT(*) AS n FROM chat_moderation_events
             WHERE user_id=? AND event IN ('warning','mute_1h','mute_24h')
-        """, (user_id,)).fetchone()["n"]
+              AND created_at >= ?
+        """, (user_id, (datetime.now(timezone.utc) - timedelta(days=30)).isoformat())).fetchone()["n"]
         if tasks < required_tasks or days < required_days or warnings > 0:
             return None
         now = datetime.now(timezone.utc).isoformat()
@@ -2558,15 +2559,6 @@ async def moderate_group_message(update: Update, context: ContextTypes.DEFAULT_T
     chat = update.effective_chat
     if not message or not user or not chat or user.is_bot:
         return
-    # Never moderate chat administrators or the group owner.
-    try:
-        member = await context.bot.get_chat_member(chat.id, user.id)
-        if member.status in ("administrator", "creator"):
-            return
-    except Exception as error:
-        print(f"Moderation permission check failed: {error}")
-        return
-
     support_chat_id = int(os.getenv("FROST_SUPPORT_CHAT_ID", "0") or 0)
     if chat.id == support_chat_id and message.text and len(message.text.strip()) >= 12 and not message.text.startswith("/"):
         with db_connection() as c:
@@ -2577,6 +2569,16 @@ async def moderate_group_message(update: Update, context: ContextTypes.DEFAULT_T
                     VALUES(?,?,1)
                     ON CONFLICT(user_id,activity_date) DO UPDATE SET message_count=message_count+1
                 """, (user.id, today))
+    # Never moderate chat administrators or the group owner.
+    # Never moderate chat administrators or the group owner.
+    try:
+        member = await context.bot.get_chat_member(chat.id, user.id)
+        if member.status in ("administrator", "creator"):
+            return
+    except Exception as error:
+        print(f"Moderation permission check failed: {error}")
+        return
+
     now = time.time()
     recent = context.application.bot_data.setdefault("mod_recent_messages", {})
     user_key = (chat.id, user.id)
@@ -2600,6 +2602,12 @@ async def moderate_group_message(update: Update, context: ContextTypes.DEFAULT_T
         previous[user_key] = normalized
 
     if not reason:
+        promoted = evaluate_admin_promotion(user.id) if chat.id == support_chat_id else None
+        if promoted:
+            try:
+                await context.bot.send_message(user.id, f"🎉 Автоматическое повышение! Твой новый ранг: {promoted}.")
+            except Exception:
+                pass
         return
 
     try:
