@@ -1513,7 +1513,6 @@ def create_api_app():
                 failed += 1
         return jsonify(ok=True, total=len(rows), sent=sent, failed=failed, removed_for_blocking=removed), 200
 
-), sent=sent, failed=failed), 200
 
     # Mini App role-based administration. All permissions are verified server-side
     # from Telegram-signed initData; browser-supplied role names are never trusted.
