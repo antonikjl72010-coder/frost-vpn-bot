@@ -242,6 +242,21 @@ def init_db():
             )
         """)
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS test_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                payment_ref TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL,
+                plan_code TEXT NOT NULL,
+                plan_title TEXT NOT NULL,
+                amount_rub INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                mode TEXT NOT NULL DEFAULT 'test_only',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_test_payments_created ON test_payments(created_at DESC)")
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS promo_codes (
                 code TEXT PRIMARY KEY,
                 days INTEGER NOT NULL DEFAULT 0,
@@ -1834,6 +1849,105 @@ def create_api_app():
         return jsonify({"total_users": total, "active_subscriptions": active,
                         "inactive_subscriptions": total-active, "active_promos": promo_count,
                         "vpn_server": "not_connected"}), 200
+
+    @api.route("/webapp/admin/payments", methods=["POST", "OPTIONS"])
+    def webapp_admin_payments():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        body = request.get_json(silent=True) or {}
+        action = str(body.get("action", "list")).strip().lower()
+
+        if action == "create":
+            try:
+                user_id = int(body.get("user_id", 0))
+            except (TypeError, ValueError):
+                return jsonify({"error": "invalid_user_id"}), 400
+            plan_code = str(body.get("plan_code", "")).strip().lower()
+            if user_id <= 0 or not plan_code:
+                return jsonify({"error": "user_and_plan_required"}), 400
+            now = datetime.now(timezone.utc).isoformat()
+            payment_ref = "TEST-" + secrets.token_hex(5).upper()
+            with db_connection() as connection:
+                user_row = connection.execute(
+                    "SELECT user_id FROM users WHERE user_id=?", (user_id,)
+                ).fetchone()
+                plan = connection.execute(
+                    "SELECT code,title,price_rub FROM subscription_plans WHERE code=? AND active=1",
+                    (plan_code,),
+                ).fetchone()
+                if user_row is None:
+                    return jsonify({"error": "user_not_found"}), 404
+                if plan is None:
+                    return jsonify({"error": "plan_not_found_or_inactive"}), 404
+                cursor = connection.execute("""
+                    INSERT INTO test_payments
+                        (payment_ref,user_id,plan_code,plan_title,amount_rub,status,mode,created_at,updated_at)
+                    VALUES (?,?,?,?,?,'pending','test_only',?,?)
+                """, (payment_ref,user_id,plan["code"],plan["title"],int(plan["price_rub"]),now,now))
+                payment_id = cursor.lastrowid
+                connection.execute(
+                    "INSERT INTO admin_audit (action,user_id,details,created_at) VALUES (?,?,?,?)",
+                    ("test_payment_created", user_id,
+                     json.dumps({"payment_id": payment_id, "payment_ref": payment_ref, "plan": plan_code, "mode": "test_only"}, ensure_ascii=False),
+                     now)
+                )
+            return jsonify({"ok": True, "payment_id": payment_id, "payment_ref": payment_ref, "status": "pending", "mode": "test_only"}), 201
+
+        with db_connection() as connection:
+            rows = connection.execute("""
+                SELECT p.id,p.payment_ref,p.user_id,p.plan_code,p.plan_title,p.amount_rub,
+                       p.status,p.mode,p.created_at,p.updated_at,
+                       t.username,t.first_name,t.last_name
+                FROM test_payments p
+                LEFT JOIN telegram_profiles t ON t.user_id=p.user_id
+                ORDER BY p.id DESC LIMIT 200
+            """).fetchall()
+            stats = connection.execute("""
+                SELECT COUNT(*) AS total,
+                       SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending,
+                       SUM(CASE WHEN status='paid_test' THEN 1 ELSE 0 END) AS paid_test,
+                       SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed,
+                       SUM(CASE WHEN status='cancelled' THEN 1 ELSE 0 END) AS cancelled,
+                       COALESCE(SUM(CASE WHEN status='paid_test' THEN amount_rub ELSE 0 END),0) AS test_total_rub
+                FROM test_payments
+            """).fetchone()
+        return jsonify({"payments": [dict(row) for row in rows], "stats": dict(stats), "mode": "test_only"}), 200
+
+    @api.route("/webapp/admin/payments/<int:payment_id>/status", methods=["POST", "OPTIONS"])
+    def webapp_admin_payment_status(payment_id):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        body = request.get_json(silent=True) or {}
+        status = str(body.get("status", "")).strip().lower()
+        allowed = {"pending", "paid_test", "failed", "cancelled"}
+        if status not in allowed:
+            return jsonify({"error": "invalid_payment_status"}), 400
+        now = datetime.now(timezone.utc).isoformat()
+        with db_connection() as connection:
+            payment = connection.execute(
+                "SELECT id,user_id,status,payment_ref FROM test_payments WHERE id=?",
+                (payment_id,),
+            ).fetchone()
+            if payment is None:
+                return jsonify({"error": "payment_not_found"}), 404
+            connection.execute(
+                "UPDATE test_payments SET status=?,updated_at=? WHERE id=?",
+                (status, now, payment_id),
+            )
+            actor, role = auth
+            connection.execute(
+                "INSERT INTO admin_audit (action,user_id,details,created_at) VALUES (?,?,?,?)",
+                ("test_payment_status_changed", payment["user_id"],
+                 json.dumps({"payment_id": payment_id, "payment_ref": payment["payment_ref"], "from": payment["status"], "to": status, "actor": actor["id"], "role": role, "mode": "test_only"}, ensure_ascii=False),
+                 now)
+            )
+        return jsonify({"ok": True, "payment_id": payment_id, "status": status, "mode": "test_only", "subscription_changed": False}), 200
 
     @api.route("/webapp/admin/users", methods=["POST", "OPTIONS"])
     def webapp_admin_users():
