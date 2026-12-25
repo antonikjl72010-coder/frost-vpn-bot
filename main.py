@@ -1274,7 +1274,9 @@ def create_api_app():
         now = datetime.now(timezone.utc).isoformat()
         with db_connection() as c:
             c.execute("CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, reply TEXT, replied_at TEXT)")
-            cols = {x['name'] for x in c.execute('PRAGMA table_info(support_tickets)').fetchall()}
+    cols = {r["name"] for r in c.execute("PRAGMA table_info(support_tickets)")}
+    if "status" not in cols:
+        c.execute("ALTER TABLE support_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'new'")
             if 'status' not in cols:
                 c.execute("ALTER TABLE support_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'new'")
             recent = c.execute("SELECT COUNT(*) FROM support_tickets WHERE user_id=? AND created_at>?", (user["id"], (datetime.now(timezone.utc)-timedelta(minutes=10)).isoformat())).fetchone()[0]
