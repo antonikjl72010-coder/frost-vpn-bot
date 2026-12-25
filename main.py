@@ -2373,6 +2373,21 @@ def init_moderation_db():
             (3, "Полезная инструкция", "Подготовить понятную инструкцию по использованию FrostVPN."),
             (4, "Разбор обращения", "Разобрать сложное обращение поддержки и предложить решение."),
             (5, "Проверка качества", "Проверить работу бота и сообщить владельцу о воспроизводимой ошибке."),
+            (6, "FAQ для пользователей", "Предложить улучшение часто задаваемых вопросов."),
+            (7, "Тестирование интерфейса", "Проверить Mini App и описать найденные ошибки."),
+            (8, "Проверка инструкций", "Проверить одну инструкцию на точность и понятность."),
+            (9, "Обратная связь", "Собрать предложения пользователей и передать краткий отчёт."),
+            (10, "Разбор типовой проблемы", "Подготовить решение одной повторяющейся проблемы."),
+            (11, "Проверка уведомлений", "Проверить корректность уведомлений бота."),
+            (12, "Улучшение поддержки", "Предложить конкретное улучшение процесса поддержки."),
+            (13, "Проверка локализации", "Проверить тексты интерфейса на опечатки."),
+            (14, "Тест команды бота", "Проверить одну публичную команду и описать результат."),
+            (15, "Отчёт по активности", "Подготовить краткий отчёт о частых вопросах пользователей."),
+            (16, "Безопасность аккаунтов", "Составить памятку по безопасному использованию аккаунта."),
+            (17, "Проверка правил чата", "Передать владельцу спорные случаи для проверки."),
+            (18, "Документация", "Улучшить один раздел внутренней документации."),
+            (19, "Предложение улучшения", "Предложить одно обоснованное улучшение FrostVPN."),
+            (20, "Итоговый отчёт", "Подготовить сводку выполненной работы за неделю."),
         ])
 
         c.execute("""
@@ -2425,7 +2440,7 @@ def evaluate_admin_promotion(user_id):
             (user_id,),
         ).fetchone()["n"]
         days = c.execute(
-            "SELECT COUNT(*) AS n FROM admin_activity_days WHERE user_id=?",
+            "SELECT COUNT(*) AS n FROM admin_activity_days WHERE user_id=? AND message_count>=3",
             (user_id,),
         ).fetchone()["n"]
         warnings = c.execute("""
@@ -2455,7 +2470,7 @@ async def rank_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         role = row["role"] or "admin"
         tasks = c.execute("SELECT COUNT(*) AS n FROM admin_task_completions WHERE user_id=? AND status='approved'", (user.id,)).fetchone()["n"]
         pending = c.execute("SELECT COUNT(*) AS n FROM admin_task_completions WHERE user_id=? AND status='pending'", (user.id,)).fetchone()["n"]
-        days = c.execute("SELECT COUNT(*) AS n FROM admin_activity_days WHERE user_id=?", (user.id,)).fetchone()["n"]
+        days = c.execute("SELECT COUNT(*) AS n FROM admin_activity_days WHERE user_id=? AND message_count>=3", (user.id,)).fetchone()["n"]
         warnings = c.execute("SELECT COUNT(*) AS n FROM chat_moderation_events WHERE user_id=? AND event IN ('warning','mute_1h','mute_24h')", (user.id,)).fetchone()["n"]
     titles = {"trainee":"Стажёр","moderator":"Модератор","admin":"Администратор","senior_admin":"Старший администратор","deputy_owner":"Заместитель владельца"}
     await update.effective_message.reply_text(
@@ -2569,7 +2584,6 @@ async def moderate_group_message(update: Update, context: ContextTypes.DEFAULT_T
                     VALUES(?,?,1)
                     ON CONFLICT(user_id,activity_date) DO UPDATE SET message_count=message_count+1
                 """, (user.id, today))
-    # Never moderate chat administrators or the group owner.
     # Never moderate chat administrators or the group owner.
     try:
         member = await context.bot.get_chat_member(chat.id, user.id)
