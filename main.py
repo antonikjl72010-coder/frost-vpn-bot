@@ -7,6 +7,7 @@ import hmac
 import json
 import time
 from urllib.parse import parse_qsl
+from urllib.request import Request as URLRequest, urlopen
 from html import escape
 import secrets
 import sqlite3
@@ -200,6 +201,20 @@ def init_db():
                 revoked_at TEXT
             )
         """)
+        invitation_columns = {row["name"] for row in connection.execute("PRAGMA table_info(admin_invitations)").fetchall()}
+        if "target_user_id" not in invitation_columns:
+            connection.execute("ALTER TABLE admin_invitations ADD COLUMN target_user_id INTEGER")
+        if "target_username" not in invitation_columns:
+            connection.execute("ALTER TABLE admin_invitations ADD COLUMN target_username TEXT")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS telegram_profiles (
+                user_id INTEGER PRIMARY KEY,
+                username TEXT,
+                first_name TEXT,
+                last_name TEXT,
+                updated_at TEXT NOT NULL
+            )
+        """)
         connection.execute("""
             CREATE TABLE IF NOT EXISTS subscription_plans (
                 code TEXT PRIMARY KEY,
@@ -268,6 +283,16 @@ async def start(
     if update.message is None:
         return
 
+    if update.effective_user:
+        profile = update.effective_user
+        with db_connection() as connection:
+            connection.execute("""
+                INSERT INTO telegram_profiles (user_id, username, first_name, last_name, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    username=excluded.username, first_name=excluded.first_name,
+                    last_name=excluded.last_name, updated_at=excluded.updated_at
+            """, (profile.id, profile.username, profile.first_name, profile.last_name, datetime.now(timezone.utc).isoformat()))
     first_name = escape(update.effective_user.first_name if update.effective_user else "друг")
     welcome = (
         "❄️ <b>F R O S T   V P N</b>  <code>4.3</code>\n"
@@ -1017,6 +1042,14 @@ def create_api_app():
         user = verify_telegram_init_data(init_data)
         if user is None:
             return None, None
+        with db_connection() as connection:
+            connection.execute("""
+                INSERT INTO telegram_profiles (user_id, username, first_name, last_name, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    username=excluded.username, first_name=excluded.first_name,
+                    last_name=excluded.last_name, updated_at=excluded.updated_at
+            """, (user["id"], user.get("username"), user.get("first_name"), user.get("last_name"), datetime.now(timezone.utc).isoformat()))
         owner_id = os.getenv("FROST_OWNER_ID", "").strip()
         if owner_id.isdigit() and user["id"] == int(owner_id):
             return user, "owner"
@@ -1046,6 +1079,79 @@ def create_api_app():
 
 
 
+    def send_admin_invitation_message(target_user_id, target_name, code, invitation_id, expires_at):
+        if not BOT_TOKEN:
+            raise RuntimeError("bot_token_missing")
+        safe_name = escape(target_name or "пользователь")
+        text = (
+            "❄️ <b>FROST VPN</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "🛡️ <b>ПЕРСОНАЛЬНОЕ ПРИГЛАШЕНИЕ</b>\n\n"
+            f"Привет, <b>{safe_name}</b>!\n"
+            "Владелец Frost VPN приглашает тебя стать <b>администратором проекта</b>.\n\n"
+            "🎟️ <b>ТВОЙ ПЕРСОНАЛЬНЫЙ КОД</b>\n"
+            f"<code>{code}</code>\n\n"
+            "⏳ Срок действия: <b>7 дней</b>\n"
+            "🔒 Код одноразовый и привязан к твоему Telegram-аккаунту.\n\n"
+            "Нажми кнопку ниже, чтобы принять приглашение."
+        )
+        payload = {
+            "chat_id": target_user_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "reply_markup": {
+                "inline_keyboard": [[{
+                    "text": "❄️ Принять приглашение",
+                    "callback_data": "admin_invite:" + str(invitation_id)
+                }]]
+            }
+        }
+        req = URLRequest(
+            "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urlopen(req, timeout=12) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        if not result.get("ok"):
+            raise RuntimeError("telegram_delivery_failed")
+        return result
+
+    @api.route("/webapp/admin/invitations/targets", methods=["GET", "OPTIONS"])
+    def webapp_admin_invitation_targets():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("owner")
+        if error:
+            return error
+        q = request.args.get("q", "").strip().lstrip("@").lower()
+        with db_connection() as connection:
+            if q.isdigit():
+                rows = connection.execute("""
+                    SELECT p.user_id, p.username, p.first_name, p.last_name,
+                           CASE WHEN u.user_id IS NULL THEN 0 ELSE 1 END AS has_account
+                    FROM telegram_profiles p LEFT JOIN users u ON u.user_id=p.user_id
+                    WHERE CAST(p.user_id AS TEXT) LIKE ?
+                    ORDER BY p.updated_at DESC LIMIT 50
+                """, ("%" + q + "%",)).fetchall()
+            elif q:
+                rows = connection.execute("""
+                    SELECT p.user_id, p.username, p.first_name, p.last_name,
+                           CASE WHEN u.user_id IS NULL THEN 0 ELSE 1 END AS has_account
+                    FROM telegram_profiles p LEFT JOIN users u ON u.user_id=p.user_id
+                    WHERE LOWER(COALESCE(p.username,'')) LIKE ?
+                    ORDER BY p.updated_at DESC LIMIT 50
+                """, ("%" + q + "%",)).fetchall()
+            else:
+                rows = connection.execute("""
+                    SELECT p.user_id, p.username, p.first_name, p.last_name,
+                           CASE WHEN u.user_id IS NULL THEN 0 ELSE 1 END AS has_account
+                    FROM telegram_profiles p LEFT JOIN users u ON u.user_id=p.user_id
+                    ORDER BY p.updated_at DESC LIMIT 50
+                """).fetchall()
+        return jsonify({"users": [dict(row) for row in rows]}), 200
+
     @api.route("/webapp/admin/invitations", methods=["GET", "POST", "OPTIONS"])
     def webapp_admin_invitations():
         if request.method == "OPTIONS":
@@ -1055,21 +1161,55 @@ def create_api_app():
             return error
         actor, _ = auth
         if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            try:
+                target_user_id = int(body.get("target_user_id", 0))
+            except (TypeError, ValueError):
+                target_user_id = 0
+            if target_user_id <= 0:
+                return jsonify({"error": "target_user_required"}), 400
+            with db_connection() as connection:
+                target = connection.execute(
+                    "SELECT user_id, username, first_name, last_name FROM telegram_profiles WHERE user_id=?",
+                    (target_user_id,)
+                ).fetchone()
+                if target is None:
+                    return jsonify({"error": "target_not_found_or_never_started_bot"}), 404
+                if connection.execute("SELECT 1 FROM app_admins WHERE user_id=?", (target_user_id,)).fetchone():
+                    return jsonify({"error": "already_admin"}), 409
+                if connection.execute("""
+                    SELECT 1 FROM admin_invitations
+                    WHERE target_user_id=? AND used_by IS NULL AND revoked_at IS NULL AND expires_at>?
+                """, (target_user_id, datetime.now(timezone.utc).isoformat())).fetchone():
+                    return jsonify({"error": "active_invitation_exists"}), 409
             alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
             code = "FROST_ADMIN-" + "".join(secrets.choice(alphabet) for _ in range(16))
             now = datetime.now(timezone.utc)
             created_at = now.isoformat()
             expires_at = (now + timedelta(days=7)).isoformat()
             code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+            target_name = " ".join(x for x in [target["first_name"], target["last_name"]] if x) or (("@" + target["username"]) if target["username"] else str(target_user_id))
             with db_connection() as connection:
-                connection.execute("""
-                    INSERT INTO admin_invitations (code_hash, created_by, created_at, expires_at)
-                    VALUES (?, ?, ?, ?)
-                """, (code_hash, actor["id"], created_at, expires_at))
-            return jsonify({"ok": True, "code": code, "expires_at": expires_at}), 201
+                cursor = connection.execute("""
+                    INSERT INTO admin_invitations
+                        (code_hash, created_by, created_at, expires_at, target_user_id, target_username)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (code_hash, actor["id"], created_at, expires_at, target_user_id, target["username"]))
+                invitation_id = cursor.lastrowid
+            try:
+                send_admin_invitation_message(target_user_id, target_name, code, invitation_id, expires_at)
+            except Exception as send_error:
+                with db_connection() as connection:
+                    connection.execute("UPDATE admin_invitations SET revoked_at=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), invitation_id))
+                print("Admin invitation delivery failed:", send_error)
+                return jsonify({"error": "telegram_delivery_failed_start_bot_first"}), 502
+            return jsonify({"ok": True, "invitation_id": invitation_id, "code": code,
+                            "target_user_id": target_user_id, "target_name": target_name,
+                            "target_username": target["username"], "expires_at": expires_at}), 201
         with db_connection() as connection:
             rows = connection.execute("""
-                SELECT id, created_by, created_at, expires_at, used_by, used_at, revoked_at
+                SELECT id, created_by, created_at, expires_at, target_user_id, target_username,
+                       used_by, used_at, revoked_at
                 FROM admin_invitations ORDER BY id DESC LIMIT 100
             """).fetchall()
         return jsonify({"invitations": [dict(row) for row in rows]}), 200
@@ -1103,21 +1243,20 @@ def create_api_app():
         code = str(body.get("code", "")).strip().upper()
         if len(code) != 28 or not code.startswith("FROST_ADMIN-"):
             return jsonify({"error": "invalid_invitation_code"}), 400
-        owner_id = os.getenv("FROST_OWNER_ID", "").strip()
-        if owner_id.isdigit() and user["id"] == int(owner_id):
-            return jsonify({"error": "owner_already_has_access"}), 409
         code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
         now = datetime.now(timezone.utc)
         now_text = now.isoformat()
         with db_connection() as connection:
-            if connection.execute("SELECT 1 FROM app_admins WHERE user_id = ?", (user["id"],)).fetchone():
-                return jsonify({"error": "already_admin"}), 409
             invite = connection.execute("""
-                SELECT id, created_by, expires_at, used_by, revoked_at
+                SELECT id, created_by, target_user_id, expires_at, used_by, revoked_at
                 FROM admin_invitations WHERE code_hash = ?
             """, (code_hash,)).fetchone()
             if invite is None:
                 return jsonify({"error": "invalid_invitation_code"}), 404
+            if invite["target_user_id"] != user["id"]:
+                return jsonify({"error": "invitation_for_another_user"}), 403
+            if connection.execute("SELECT 1 FROM app_admins WHERE user_id=?", (user["id"],)).fetchone():
+                return jsonify({"error": "already_admin"}), 409
             expiry = datetime.fromisoformat(invite["expires_at"])
             if expiry.tzinfo is None:
                 expiry = expiry.replace(tzinfo=timezone.utc)
@@ -1136,6 +1275,44 @@ def create_api_app():
             connection.execute("""
                 INSERT INTO app_admins (user_id, added_by, created_at) VALUES (?, ?, ?)
             """, (user["id"], invite["created_by"], now_text))
+        return jsonify({"ok": True, "role": "admin"}), 200
+
+    @api.route("/webapp/admin/invitations/accept", methods=["POST", "OPTIONS"])
+    def webapp_admin_invitation_accept():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        init_data = body.get("initData") or request.headers.get("X-Telegram-Init-Data", "")
+        user = verify_telegram_init_data(init_data)
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+        invitation_id = body.get("invitation_id")
+        try:
+            invitation_id = int(invitation_id)
+        except (TypeError, ValueError):
+            return jsonify({"error": "invalid_invitation"}), 400
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+        with db_connection() as connection:
+            invite = connection.execute("""
+                SELECT id, created_by, target_user_id, expires_at, used_by, revoked_at
+                FROM admin_invitations WHERE id=?
+            """, (invitation_id,)).fetchone()
+            if invite is None or invite["target_user_id"] != user["id"]:
+                return jsonify({"error": "invitation_not_for_this_account"}), 403
+            expiry = datetime.fromisoformat(invite["expires_at"])
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            if invite["used_by"] is not None or invite["revoked_at"] is not None or expiry <= now:
+                return jsonify({"error": "invitation_not_active"}), 409
+            updated = connection.execute("""
+                UPDATE admin_invitations SET used_by=?, used_at=?
+                WHERE id=? AND used_by IS NULL AND revoked_at IS NULL
+            """, (user["id"], now_text, invitation_id))
+            if updated.rowcount != 1:
+                return jsonify({"error": "invitation_not_active"}), 409
+            connection.execute("INSERT OR IGNORE INTO app_admins (user_id, added_by, created_at) VALUES (?, ?, ?)",
+                               (user["id"], invite["created_by"], now_text))
         return jsonify({"ok": True, "role": "admin"}), 200
 
     @api.route("/webapp/admin/summary", methods=["POST", "OPTIONS"])
@@ -1170,17 +1347,33 @@ def create_api_app():
         with db_connection() as connection:
             if q.isdigit():
                 rows = connection.execute("""
-                    SELECT user_id, active, plan, started_at, expires_at, quota_gb
-                    FROM users WHERE CAST(user_id AS TEXT) LIKE ?
-                    ORDER BY user_id DESC LIMIT ? OFFSET ?
+                    SELECT u.user_id, u.active, u.plan, u.started_at, u.expires_at, u.quota_gb,
+                           p.username, p.first_name
+                    FROM users u LEFT JOIN telegram_profiles p ON p.user_id=u.user_id
+                    WHERE CAST(u.user_id AS TEXT) LIKE ?
+                    ORDER BY u.user_id DESC LIMIT ? OFFSET ?
                 """, (f"%{q}%", limit, offset)).fetchall()
                 total = connection.execute(
                     "SELECT COUNT(*) AS n FROM users WHERE CAST(user_id AS TEXT) LIKE ?", (f"%{q}%",)
                 ).fetchone()["n"]
+            elif q:
+                rows = connection.execute("""
+                    SELECT u.user_id, u.active, u.plan, u.started_at, u.expires_at, u.quota_gb,
+                           p.username, p.first_name
+                    FROM users u JOIN telegram_profiles p ON p.user_id=u.user_id
+                    WHERE LOWER(COALESCE(p.username,'')) LIKE ?
+                    ORDER BY u.user_id DESC LIMIT ? OFFSET ?
+                """, (f"%{q.lstrip('@').lower()}%", limit, offset)).fetchall()
+                total = connection.execute("""
+                    SELECT COUNT(*) AS n FROM users u JOIN telegram_profiles p ON p.user_id=u.user_id
+                    WHERE LOWER(COALESCE(p.username,'')) LIKE ?
+                """, (f"%{q.lstrip('@').lower()}%",)).fetchone()["n"]
             else:
                 rows = connection.execute("""
-                    SELECT user_id, active, plan, started_at, expires_at, quota_gb
-                    FROM users ORDER BY user_id DESC LIMIT ? OFFSET ?
+                    SELECT u.user_id, u.active, u.plan, u.started_at, u.expires_at, u.quota_gb,
+                           p.username, p.first_name
+                    FROM users u LEFT JOIN telegram_profiles p ON p.user_id=u.user_id
+                    ORDER BY u.user_id DESC LIMIT ? OFFSET ?
                 """, (limit, offset)).fetchall()
                 total = connection.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
         return jsonify({"users": [dict(row) for row in rows], "total": total}), 200
