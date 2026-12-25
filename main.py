@@ -2076,6 +2076,47 @@ async def ticket_take(update: Update, context: ContextTypes.DEFAULT_TYPE):
             print(f"Ticket notification failed: {e}")
 
 
+async def ticket_take(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query or not query.from_user:
+        return
+    uid = query.from_user.id
+    owner = os.getenv("FROST_OWNER_ID", "").strip()
+    try:
+        ticket = int(query.data.split(":", 1)[1])
+    except (ValueError, IndexError):
+        await query.answer("Некорректный тикет.", show_alert=True)
+        return
+    with db_connection() as c:
+        allowed = (owner.isdigit() and uid == int(owner)) or bool(c.execute(
+            "SELECT 1 FROM app_admins WHERE user_id=?", (uid,)).fetchone())
+        if not allowed:
+            result = "forbidden"
+        else:
+            c.execute("CREATE TABLE IF NOT EXISTS support_ticket_claims (ticket_id INTEGER PRIMARY KEY, admin_id INTEGER NOT NULL, admin_name TEXT NOT NULL, claimed_at TEXT NOT NULL)")
+            row = c.execute("SELECT id FROM support_tickets WHERE id=?", (ticket,)).fetchone()
+            if not row:
+                result = "missing"
+            else:
+                cur = c.execute("INSERT OR IGNORE INTO support_ticket_claims VALUES(?,?,?,?)",
+                    (ticket, uid, query.from_user.full_name, datetime.now(timezone.utc).isoformat()))
+                result = "taken" if cur.rowcount else "busy"
+    if result != "taken":
+        messages = {"forbidden": "Доступ только для администраторов.", "missing": "Тикет не найден.", "busy": "Тикет уже взят."}
+        await query.answer(messages[result], show_alert=True)
+        return
+    await query.answer("Тикет закреплён за вами.")
+    name = query.from_user.full_name
+    text = (f"❄️ FrostVPN • ПОДДЕРЖКА\n━━━━━━━━━━━━━━\n"
+            f"🟢 Тикет #{ticket} в работе\n👨‍💻 {name} взял тикет и начал работать с ним.\n\n"
+            f"💬 Ответить: /reply {ticket} текст ответа")
+    try:
+        await query.edit_message_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    if query.message:
+        await context.bot.send_message(chat_id=query.message.chat.id, text=text)
+
 async def support_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_chat or not update.message:
         return
@@ -2116,6 +2157,7 @@ def main():
         ensure_ticket_claims(c)
 
     application = Application.builder().token(BOT_TOKEN).build()
+    application.add_handler(CallbackQueryHandler(ticket_take, pattern=r"^ticket_take:\d+$"))
     application.add_handler(CallbackQueryHandler(ticket_take, pattern=r"^ticket_take:\\d+$"))
     application.add_handler(CommandHandler("reply", support_reply))
     application.add_handler(CommandHandler("start", start))
