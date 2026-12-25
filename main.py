@@ -2327,6 +2327,55 @@ _RULES_TEXT = (
 def init_moderation_db():
     with db_connection() as c:
         c.execute("""
+            CREATE TABLE IF NOT EXISTS admin_activity_days (
+                user_id INTEGER NOT NULL,
+                activity_date TEXT NOT NULL,
+                message_count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(user_id, activity_date)
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS admin_task_completions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                task_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                submitted_at TEXT NOT NULL,
+                reviewed_by INTEGER,
+                reviewed_at TEXT,
+                UNIQUE(user_id, task_id)
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS admin_rank_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                old_role TEXT NOT NULL,
+                new_role TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS admin_rank_tasks (
+                task_id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1
+            )
+        """)
+        c.executemany("""
+            INSERT OR IGNORE INTO admin_rank_tasks(task_id,title,description,active)
+            VALUES(?,?,?,1)
+        """, [
+            (1, "Помощь пользователю", "Решить вопрос пользователя и кратко описать результат владельцу."),
+            (2, "Проверка правил", "Проверить актуальность правил чата и сообщить о найденных проблемах."),
+            (3, "Полезная инструкция", "Подготовить понятную инструкцию по использованию FrostVPN."),
+            (4, "Разбор обращения", "Разобрать сложное обращение поддержки и предложить решение."),
+            (5, "Проверка качества", "Проверить работу бота и сообщить владельцу о воспроизводимой ошибке."),
+        ])
+
+        c.execute("""
             CREATE TABLE IF NOT EXISTS chat_moderation_warnings (
                 chat_id INTEGER NOT NULL,
                 user_id INTEGER NOT NULL,
@@ -2349,6 +2398,137 @@ def init_moderation_db():
 async def rules_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat and update.effective_chat.type in ("group", "supergroup"):
         await update.effective_message.reply_text(_RULES_TEXT)
+
+RANK_REQUIREMENTS = {
+    "trainee": (0, 0),
+    "moderator": (5, 7),
+    "admin": (10, 14),
+    "senior_admin": (20, 30),
+}
+
+def evaluate_admin_promotion(user_id):
+    with db_connection() as c:
+        row = c.execute("SELECT role FROM app_admins WHERE user_id=?", (user_id,)).fetchone()
+        if not row:
+            return None
+        current = row["role"] or "admin"
+        order = ["trainee", "moderator", "admin", "senior_admin", "deputy_owner"]
+        if current not in order or current == "deputy_owner":
+            return None
+        idx = order.index(current)
+        if idx >= 3:
+            return None
+        next_role = order[idx + 1]
+        required_tasks, required_days = RANK_REQUIREMENTS[next_role]
+        tasks = c.execute(
+            "SELECT COUNT(*) AS n FROM admin_task_completions WHERE user_id=? AND status='approved'",
+            (user_id,),
+        ).fetchone()["n"]
+        days = c.execute(
+            "SELECT COUNT(*) AS n FROM admin_activity_days WHERE user_id=?",
+            (user_id,),
+        ).fetchone()["n"]
+        warnings = c.execute("""
+            SELECT COUNT(*) AS n FROM chat_moderation_events
+            WHERE user_id=? AND event IN ('warning','mute_1h','mute_24h')
+        """, (user_id,)).fetchone()["n"]
+        if tasks < required_tasks or days < required_days or warnings > 0:
+            return None
+        now = datetime.now(timezone.utc).isoformat()
+        c.execute("UPDATE app_admins SET role=? WHERE user_id=?", (next_role, user_id))
+        c.execute("""
+            INSERT INTO admin_rank_history(user_id,old_role,new_role,reason,created_at)
+            VALUES(?,?,?,?,?)
+        """, (user_id, current, next_role, "approved_tasks_activity_clean_record", now))
+        return next_role
+
+async def rank_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not user:
+        return
+    with db_connection() as c:
+        row = c.execute("SELECT role FROM app_admins WHERE user_id=?", (user.id,)).fetchone()
+        if not row:
+            await update.effective_message.reply_text("Эта команда доступна только команде FrostVPN.")
+            return
+        role = row["role"] or "admin"
+        tasks = c.execute("SELECT COUNT(*) AS n FROM admin_task_completions WHERE user_id=? AND status='approved'", (user.id,)).fetchone()["n"]
+        pending = c.execute("SELECT COUNT(*) AS n FROM admin_task_completions WHERE user_id=? AND status='pending'", (user.id,)).fetchone()["n"]
+        days = c.execute("SELECT COUNT(*) AS n FROM admin_activity_days WHERE user_id=?", (user.id,)).fetchone()["n"]
+        warnings = c.execute("SELECT COUNT(*) AS n FROM chat_moderation_events WHERE user_id=? AND event IN ('warning','mute_1h','mute_24h')", (user.id,)).fetchone()["n"]
+    titles = {"trainee":"Стажёр","moderator":"Модератор","admin":"Администратор","senior_admin":"Старший администратор","deputy_owner":"Заместитель владельца"}
+    await update.effective_message.reply_text(
+        f"❄️ Твой ранг: {titles.get(role, role)}\n"
+        f"✅ Подтверждённые задания: {tasks}\n"
+        f"🕓 На проверке: {pending}\n"
+        f"📅 Активных дней: {days}\n"
+        f"⚠️ Зафиксированные нарушения: {warnings}\n"
+        "Повышение требует заданий, активности и чистой дисциплины."
+    )
+
+async def tasks_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not user:
+        return
+    with db_connection() as c:
+        rows = c.execute("SELECT task_id,title,description FROM admin_rank_tasks WHERE active=1 ORDER BY task_id").fetchall()
+        completed = {r["task_id"]: r["status"] for r in c.execute("SELECT task_id,status FROM admin_task_completions WHERE user_id=?", (user.id,)).fetchall()}
+    if not rows:
+        await update.effective_message.reply_text("Сейчас заданий нет.")
+        return
+    lines = ["📋 Задания команды FrostVPN:"]
+    for task in rows:
+        status = completed.get(task["task_id"])
+        marker = "✅ выполнено" if status == "approved" else ("🕓 на проверке" if status == "pending" else "▫️ доступно")
+        lines.append(f"{task['task_id']}. {task['title']} — {marker}\n{task['description']}")
+    lines.append("\nОтправь /taskdone НОМЕР после выполнения задания.")
+    await update.effective_message.reply_text("\n\n".join(lines))
+
+async def taskdone_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not user or not context.args or not context.args[0].isdigit():
+        await update.effective_message.reply_text("Использование: /taskdone НОМЕР")
+        return
+    task_id = int(context.args[0])
+    now = datetime.now(timezone.utc).isoformat()
+    with db_connection() as c:
+        task = c.execute("SELECT task_id FROM admin_rank_tasks WHERE task_id=? AND active=1", (task_id,)).fetchone()
+        admin = c.execute("SELECT 1 FROM app_admins WHERE user_id=?", (user.id,)).fetchone()
+        if not admin or not task:
+            await update.effective_message.reply_text("Задание или сотрудник не найдены.")
+            return
+        c.execute("""
+            INSERT OR IGNORE INTO admin_task_completions(user_id,task_id,status,submitted_at)
+            VALUES(?,?,'pending',?)
+        """, (user.id, task_id, now))
+        row = c.execute("SELECT status FROM admin_task_completions WHERE user_id=? AND task_id=?", (user.id, task_id)).fetchone()
+    await update.effective_message.reply_text("Задание отправлено владельцу на проверку." if row["status"]=="pending" else "Это задание уже обработано.")
+
+async def taskapprove_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    owner_id = int(os.getenv("FROST_OWNER_ID", "0") or 0)
+    if not user or user.id != owner_id:
+        await update.effective_message.reply_text("Команда доступна только владельцу.")
+        return
+    if len(context.args) < 2 or not all(x.isdigit() for x in context.args[:2]):
+        await update.effective_message.reply_text("Использование: /taskapprove USER_ID TASK_ID")
+        return
+    target_id, task_id = map(int, context.args[:2])
+    now = datetime.now(timezone.utc).isoformat()
+    with db_connection() as c:
+        cur = c.execute("""
+            UPDATE admin_task_completions SET status='approved',reviewed_by=?,reviewed_at=?
+            WHERE user_id=? AND task_id=? AND status='pending'
+        """, (user.id, now, target_id, task_id))
+    if cur.rowcount != 1:
+        await update.effective_message.reply_text("Ожидающее задание не найдено.")
+        return
+    promoted = evaluate_admin_promotion(target_id)
+    await update.effective_message.reply_text("Задание подтверждено." + (f" Автоматическое повышение: {promoted}." if promoted else ""))
+    try:
+        await context.bot.send_message(target_id, "✅ Твоё задание подтверждено." + (f" Новый ранг: {promoted}." if promoted else ""))
+    except Exception:
+        pass
 
 async def warnings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_chat or not update.effective_message:
@@ -2387,6 +2567,16 @@ async def moderate_group_message(update: Update, context: ContextTypes.DEFAULT_T
         print(f"Moderation permission check failed: {error}")
         return
 
+    support_chat_id = int(os.getenv("FROST_SUPPORT_CHAT_ID", "0") or 0)
+    if chat.id == support_chat_id and message.text and len(message.text.strip()) >= 12 and not message.text.startswith("/"):
+        with db_connection() as c:
+            if c.execute("SELECT 1 FROM app_admins WHERE user_id=?", (user.id,)).fetchone():
+                today = datetime.now(timezone.utc).date().isoformat()
+                c.execute("""
+                    INSERT INTO admin_activity_days(user_id,activity_date,message_count)
+                    VALUES(?,?,1)
+                    ON CONFLICT(user_id,activity_date) DO UPDATE SET message_count=message_count+1
+                """, (user.id, today))
     now = time.time()
     recent = context.application.bot_data.setdefault("mod_recent_messages", {})
     user_key = (chat.id, user.id)
@@ -2488,6 +2678,10 @@ def main():
     application.add_handler(CommandHandler("reply", support_reply))
     application.add_handler(CommandHandler("rules", rules_command))
     application.add_handler(CommandHandler("warnings", warnings_command))
+    application.add_handler(CommandHandler("rank", rank_command))
+    application.add_handler(CommandHandler("tasks", tasks_command))
+    application.add_handler(CommandHandler("taskdone", taskdone_command))
+    application.add_handler(CommandHandler("taskapprove", taskapprove_command))
     application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_members))
     application.add_handler(MessageHandler(filters.ChatType.GROUPS & ~filters.COMMAND, moderate_group_message))
     application.add_handler(CommandHandler("start", start))
