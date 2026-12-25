@@ -168,8 +168,8 @@ async def menu_callback(
         username = f"@{user.username}" if user.username else "не указан"
         message = (
             "👤 <b>ТВОЙ ПРОФИЛЬ</b>\n\n"
-            f"Имя: <b>{user.first_name}</b>\n"
-            f"Username: <b>{username}</b>\n"
+            f"Имя: <b>{escape(user.first_name)}</b>\n"
+            f"Username: <b>{escape(username)}</b>\n"
             f"Telegram ID: <code>{user.id}</code>"
         )
     else:
@@ -198,9 +198,13 @@ async def status(
         return
 
     await update.message.reply_text(
-        f"🟢 Telegram-бот Frost VPN {APP_VERSION} работает.\n"
-        "🌐 Mini App опубликован.\n"
-        "🔴 VPN-сервер ещё не подключён."
+        f"📡 <b>FROST VPN • {APP_VERSION}</b>\n\n"
+        "🟢 Telegram-бот: работает\n"
+        "🟢 Mini App: опубликован\n"
+        "🔴 VPN-сервер: не подключён\n\n"
+        "<i>Реальное VPN-подключение и учёт трафика пока недоступны.</i>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=main_menu_keyboard(),
     )
 
 
