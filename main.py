@@ -12,6 +12,7 @@ from telegram import (
     Update,
     WebAppInfo,
 )
+from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -87,27 +88,103 @@ def init_db():
                 connection.execute(statement)
 
 
+def main_menu_keyboard():
+    """Build the main inline navigation menu."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(
+            "❄️ Открыть личный кабинет",
+            web_app=WebAppInfo(url=APP_URL),
+        )],
+        [
+            InlineKeyboardButton("💎 Подписка", callback_data="menu:subscription"),
+            InlineKeyboardButton("📡 Статус", callback_data="menu:status"),
+        ],
+        [
+            InlineKeyboardButton("👤 Профиль", callback_data="menu:profile"),
+            InlineKeyboardButton("❔ Помощь", callback_data="menu:help"),
+        ],
+    ])
+
+
 async def start(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    """Send the Mini App launch button."""
+    """Show the branded Frost VPN welcome screen."""
     if update.message is None:
         return
 
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "❄️ Открыть Frost VPN",
-                web_app=WebAppInfo(url=APP_URL),
-            )
-        ]
-    ]
-
+    welcome = (
+        "❄️ <b>FROST VPN</b> <code>4.3</code>\n"
+        "<i>Твой цифровой комфорт начинается здесь.</i>\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "🌨 <b>Добро пожаловать!</b>\n"
+        "Управляй аккаунтом и смотри состояние сервисов "
+        "в личном кабинете.\n\n"
+        "🔹 <b>Личный кабинет</b> — профиль и подписка\n"
+        "🔹 <b>Статус</b> — состояние компонентов\n"
+        "🔹 <b>Помощь</b> — команды и подсказки\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "<b>Выбери нужный раздел:</b>"
+    )
     await update.message.reply_text(
-        "❄️ Добро пожаловать в Frost VPN!\n\n"
-        "Открой личный кабинет:",
-        reply_markup=InlineKeyboardMarkup(keyboard),
+        welcome,
+        parse_mode=ParseMode.HTML,
+        reply_markup=main_menu_keyboard(),
+    )
+
+
+async def menu_callback(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    """Handle the branded inline navigation menu."""
+    query = update.callback_query
+    if query is None:
+        return
+
+    await query.answer()
+    section = query.data.partition(":")[2]
+
+    if section == "status":
+        message = (
+            "📡 <b>СОСТОЯНИЕ FROST VPN</b>\n\n"
+            "🟢 Telegram-бот: работает\n"
+            "🟢 Mini App: опубликован\n"
+            "🔴 VPN-сервер: не подключён\n\n"
+            "<i>Реальное VPN-подключение и учёт трафика пока недоступны.</i>"
+        )
+    elif section == "subscription":
+        message = (
+            "💎 <b>ПОДПИСКА</b>\n\n"
+            "Тариф: <b>Frost Free</b>\n"
+            "Стоимость: <b>0 €</b>\n"
+            "Лимит: <b>30 ГБ</b> (тестовое значение)\n\n"
+            "⚠️ Это тестовый режим. VPN-сервер не подключён."
+        )
+    elif section == "profile":
+        user = query.from_user
+        username = f"@{user.username}" if user.username else "не указан"
+        message = (
+            "👤 <b>ТВОЙ ПРОФИЛЬ</b>\n\n"
+            f"Имя: <b>{user.first_name}</b>\n"
+            f"Username: <b>{username}</b>\n"
+            f"Telegram ID: <code>{user.id}</code>"
+        )
+    else:
+        message = (
+            "❔ <b>ЦЕНТР ПОМОЩИ</b>\n\n"
+            "/start — главное меню\n"
+            "/status — состояние сервисов\n"
+            "/subscribe — создать тестовую запись\n"
+            "/my_subscription — посмотреть тестовую запись\n"
+            "/cancel_subscription — отключить тестовую запись"
+        )
+
+    await query.edit_message_text(
+        message,
+        parse_mode=ParseMode.HTML,
+        reply_markup=main_menu_keyboard(),
     )
 
 
@@ -250,6 +327,7 @@ def main():
 
     application = Application.builder().token(BOT_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
+    application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:"))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("status", status))
     application.add_handler(CommandHandler("subscribe", subscribe))
