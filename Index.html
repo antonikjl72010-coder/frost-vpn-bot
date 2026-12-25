@@ -1,14 +1,14 @@
-
+```html
 <!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport"
-content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07111f">
 
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-<title>Frost VPN 2.1</title>
+<title>Frost VPN 2.3</title>
 
 <style>
 * {
@@ -17,221 +17,89 @@ content="width=device-width, initial-scale=1, viewport-fit=cover">
 }
 
 :root {
-    --bg: #050e1d;
-    --card: #102b46;
-    --ice: #8de2ff;
-    --text: #effaff;
-    --muted: #9ab8d0;
-    --border: #39789b;
+    --bg: #07111f;
+    --card: #101f33;
+    --card2: #142a43;
+    --ice: #83e3ff;
+    --blue: #39aaff;
+    --text: #f0f8ff;
+    --muted: #91a9c2;
+    --border: rgba(130, 205, 255, .16);
+    --green: #5de2a0;
+    --red: #ff858e;
 }
 
 body {
     margin: 0;
-    font-family: Arial, sans-serif;
+    min-height: 100vh;
     background:
-        radial-gradient(ellipse at 10% 0%,
-        #235f91, transparent 45%),
-        radial-gradient(ellipse at 100% 45%,
-        #123e69, transparent 40%),
+        radial-gradient(ellipse at 50% -15%, #174c78 0%, transparent 48%),
+        radial-gradient(ellipse at 100% 50%, #102e4c 0%, transparent 42%),
         var(--bg);
     color: var(--text);
-    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    overflow-x: hidden;
+}
+
+button {
+    font: inherit;
+    cursor: pointer;
 }
 
 .app {
-    max-width: 600px;
+    width: 100%;
+    max-width: 580px;
     margin: auto;
-    padding: 18px 16px 110px;
+    padding: 18px 17px 115px;
     position: relative;
     z-index: 1;
 }
 
 .header {
-    text-align: center;
-    padding: 20px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 3px 25px;
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
 }
 
 .logo {
+    width: 48px;
+    height: 48px;
     display: grid;
     place-items: center;
-    width: 84px;
-    height: 84px;
-    margin: 0 auto 15px;
-    border-radius: 26px;
-    background: linear-gradient(
-        145deg, #287db1, #10243e
-    );
-    border: 1px solid #78d7ff;
-    box-shadow: 0 0 30px #42bfff55;
-    font-size: 46px;
+    border-radius: 16px;
+    font-size: 27px;
+    background: linear-gradient(145deg, #287fbd, #10243d);
+    border: 1px solid #78dfff88;
+    box-shadow: 0 0 25px #3bbcff35;
 }
 
-h1 {
-    margin: 8px 0;
-    font-size: 32px;
-    letter-spacing: 5px;
-    color: #e0f6ff;
-    text-shadow: 0 0 20px #49bfff77;
-}
-
-h2 {
-    margin: 0 0 14px;
-    font-size: 21px;
-}
-
-.subtitle {
-    color: var(--muted);
-    font-size: 13px;
+.brand-name {
+    font-weight: 900;
+    font-size: 19px;
     letter-spacing: 2px;
 }
 
-.card {
-    background: linear-gradient(
-        145deg, #183d60, #0b1c32
-    );
-    border: 1px solid #6acbff55;
-    border-radius: 24px;
-    padding: 20px;
-    margin: 14px 0;
-    box-shadow: 0 8px 24px #0004;
-}
-
-.plan {
-    border: 1px solid #72d9ff;
-    background: linear-gradient(
-        135deg, #20618c, #102743
-    );
-    box-shadow: 0 0 24px #3dbdff25;
-}
-
-.tag {
-    display: inline-block;
-    background: #071d33;
-    border: 1px solid #4388ad;
-    color: var(--ice);
-    padding: 7px 12px;
-    border-radius: 20px;
-    font-size: 12px;
-    letter-spacing: 1px;
-}
-
-.muted {
+.brand-version {
+    font-size: 10px;
     color: var(--muted);
-    font-size: 14px;
-    line-height: 1.6;
+    margin-top: 4px;
+    letter-spacing: 2px;
 }
 
-.avatar-wrap {
-    text-align: center;
-}
-
-.avatar {
-    width: 96px;
-    height: 96px;
-    border-radius: 50%;
-    border: 3px solid var(--ice);
-    object-fit: cover;
-    box-shadow: 0 0 22px #48baff66;
-}
-
-#avatar {
-    display: none;
-}
-
-#avatarFallback {
-    margin: auto;
-    background: #153f63;
-    display: grid;
-    place-items: center;
-    font-size: 40px;
-}
-
-.name {
-    font-size: 24px;
-    font-weight: bold;
-    margin: 14px 0 5px;
-    overflow-wrap: anywhere;
-}
-
-.line {
-    height: 1px;
-    background: #ffffff25;
-    margin: 16px 0;
-}
-
-.info {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    padding: 11px 0;
-    font-size: 14px;
-}
-
-.status {
+.header-badge {
+    border: 1px solid var(--border);
+    border-radius: 30px;
+    padding: 8px 11px;
     color: var(--ice);
-    font-weight: bold;
-    text-align: right;
-}
-
-button {
-    border: none;
-    cursor: pointer;
-    font-size: 15px;
-    font-weight: bold;
-    color: white;
-    font-family: inherit;
-}
-
-.action {
-    width: 100%;
-    padding: 15px;
-    margin-top: 12px;
-    border-radius: 15px;
-    background: linear-gradient(
-        135deg, #168fd1, #2858c4
-    );
-    box-shadow: 0 4px 15px #168fd144;
-    transition: transform .15s ease;
-}
-
-.action:active {
-    transform: scale(.97);
-}
-
-.nav {
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    display: flex;
-    justify-content: space-around;
-    background: #08182cf5;
-    border-top: 1px solid #315675;
-    border-radius: 20px 20px 0 0;
-    padding: 8px 4px;
-    padding-bottom: max(8px, env(safe-area-inset-bottom));
-    z-index: 10;
-}
-
-.nav button {
-    background: transparent;
-    color: #91aec5;
+    background: #102b43;
     font-size: 11px;
-    padding: 8px 2px;
-    border-radius: 12px;
-    flex: 1;
-}
-
-.nav button span {
-    display: block;
-    font-size: 22px;
-    margin-bottom: 5px;
-}
-
-.nav button.active {
-    background: #19486b;
-    color: #c6f2ff;
 }
 
 .page {
@@ -240,44 +108,315 @@ button {
 
 .page.active {
     display: block;
-    animation: appear .25s ease-out;
+    animation: appear .25s ease;
+}
+
+.hero {
+    position: relative;
+    overflow: hidden;
+    padding: 25px 22px;
+    border-radius: 27px;
+    background:
+        radial-gradient(circle at 100% 0%, #368fca55, transparent 48%),
+        linear-gradient(145deg, #1a527a, #10233c 75%);
+    border: 1px solid #77d7ff44;
+    box-shadow: 0 14px 35px #0005;
+}
+
+.hero::after {
+    content: "❄";
+    position: absolute;
+    right: -5px;
+    top: 5px;
+    font-size: 130px;
+    opacity: .09;
+    pointer-events: none;
+}
+
+.eyebrow {
+    display: inline-block;
+    color: var(--ice);
+    background: #071c30aa;
+    border: 1px solid #8adfff44;
+    padding: 7px 11px;
+    border-radius: 30px;
+    font-size: 10px;
+    letter-spacing: 2px;
+}
+
+.hero h1 {
+    font-size: 28px;
+    line-height: 1.2;
+    margin: 19px 0 9px;
+}
+
+.hero p {
+    color: #b7d2e8;
+    font-size: 13px;
+    line-height: 1.7;
+    max-width: 300px;
+    margin-bottom: 0;
+}
+
+.card {
+    background: linear-gradient(145deg, #152d47, #0d1b2d);
+    border: 1px solid var(--border);
+    border-radius: 23px;
+    padding: 20px;
+    margin-top: 15px;
+    box-shadow: 0 9px 25px #0003;
+}
+
+.card-title {
+    font-size: 17px;
+    font-weight: 800;
+    margin-bottom: 17px;
+}
+
+.connection {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+}
+
+.connection-icon {
+    width: 52px;
+    height: 52px;
+    display: grid;
+    place-items: center;
+    border-radius: 17px;
+    background: #153c5c;
+    font-size: 25px;
+}
+
+.connection-title {
+    font-size: 15px;
+    font-weight: 800;
+}
+
+.connection-desc {
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 5px;
+}
+
+.status-dot {
+    width: 9px;
+    height: 9px;
+    display: inline-block;
+    background: var(--red);
+    border-radius: 50%;
+    margin-right: 5px;
+}
+
+.status-text {
+    color: var(--red);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.info {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 13px 0;
+    border-bottom: 1px solid #ffffff12;
+    font-size: 13px;
+}
+
+.info:last-child {
+    border-bottom: none;
+}
+
+.info span:first-child {
+    color: var(--muted);
+}
+
+.info strong {
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+.action {
+    width: 100%;
+    border: 1px solid #78d8ff55;
+    padding: 15px;
+    border-radius: 15px;
+    color: white;
+    font-weight: 800;
+    font-size: 14px;
+    background: linear-gradient(110deg, #168fce, #3568ce);
+    box-shadow: 0 5px 20px #168fd133;
+    margin-top: 14px;
+    transition: transform .15s, opacity .15s;
+}
+
+.action:active {
+    transform: scale(.97);
+    opacity: .85;
+}
+
+.secondary {
+    background: #183751;
+    border-color: var(--border);
+    box-shadow: none;
+}
+
+.muted {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.7;
+}
+
+.section-heading {
+    font-size: 24px;
+    font-weight: 900;
+    margin: 12px 0 6px;
+}
+
+.section-desc {
+    color: var(--muted);
+    font-size: 13px;
+    margin-bottom: 20px;
+}
+
+.avatar-wrap {
+    text-align: center;
+    padding: 8px 0;
+}
+
+.avatar {
+    width: 92px;
+    height: 92px;
+    object-fit: cover;
+    border-radius: 50%;
+    border: 3px solid var(--ice);
+    box-shadow: 0 0 25px #40baff55;
+}
+
+#avatar {
+    display: none;
+}
+
+#avatarFallback {
+    margin: auto;
+    display: grid;
+    place-items: center;
+    background: #17476b;
+    font-size: 37px;
+}
+
+.name {
+    font-size: 22px;
+    font-weight: 900;
+    margin-top: 13px;
+    overflow-wrap: anywhere;
 }
 
 .server {
-    padding: 15px 0;
-    border-bottom: 1px solid #ffffff20;
+    padding: 16px 0;
+    border-bottom: 1px solid #ffffff15;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.server:last-child {
+    border-bottom: none;
 }
 
 .server-name {
-    font-size: 17px;
-    font-weight: bold;
-    margin-bottom: 5px;
+    font-weight: 800;
+    font-size: 14px;
 }
 
-.offline {
-    color: #ffacac;
+.server-desc {
+    color: var(--muted);
+    font-size: 11px;
+    margin-top: 5px;
+}
+
+.server-status {
+    color: var(--red);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.plan-price {
+    font-size: 29px;
+    font-weight: 900;
+    margin: 15px 0;
+    color: var(--ice);
+}
+
+.feature {
+    color: #c3d8e9;
     font-size: 13px;
+    padding: 8px 0;
+}
+
+.nav {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    display: flex;
+    justify-content: space-around;
+    background: rgba(7, 18, 32, .95);
+    backdrop-filter: blur(18px);
+    border-top: 1px solid var(--border);
+    padding: 9px 3px max(9px, env(safe-area-inset-bottom));
+}
+
+.nav button {
+    flex: 1;
+    color: #7993ad;
+    background: transparent;
+    border: none;
+    border-radius: 13px;
+    padding: 7px 2px;
+    font-size: 10px;
+}
+
+.nav button span {
+    display: block;
+    font-size: 21px;
+    margin-bottom: 4px;
+}
+
+.nav button.active {
+    color: var(--ice);
+    background: #153a58;
 }
 
 .snow {
     position: fixed;
-    top: -30px;
-    color: #bceaff;
+    top: -25px;
+    color: #c4efff;
     pointer-events: none;
     z-index: 0;
     animation: snowfall linear infinite;
 }
 
+.line {
+    height: 1px;
+    background: #ffffff19;
+    margin: 15px 0;
+}
+
 @keyframes snowfall {
     to {
-        transform: translateY(110vh) rotate(180deg);
+        transform: translateY(110vh) rotate(200deg);
     }
 }
 
 @keyframes appear {
     from {
         opacity: 0;
-        transform: translateY(6px);
+        transform: translateY(7px);
     }
     to {
         opacity: 1;
@@ -301,54 +440,64 @@ button {
 <div class="app">
 
 <header class="header">
-    <div class="logo">❄️</div>
-    <h1>FROST VPN</h1>
-    <div class="subtitle">PERSONAL CABINET • 2.1</div>
+    <div class="brand">
+        <div class="logo">❄️</div>
+        <div>
+            <div class="brand-name">FROST VPN</div>
+            <div class="brand-version">PERSONAL CABINET • 2.3</div>
+        </div>
+    </div>
+    <div class="header-badge">❄ VERSION 2.3</div>
 </header>
 
 <!-- ГЛАВНАЯ -->
 
 <section id="home" class="page active">
 
-    <div class="card plan">
-        <span class="tag">❄️ FROST VPN</span>
+    <div class="hero">
+        <span class="eyebrow">❄ WELCOME TO FROST</span>
+        <h1>Твой цифровой<br>комфорт.</h1>
+        <p>Управляй подпиской, профилем и настройками Frost VPN в одном месте.</p>
+    </div>
 
-        <h2 style="margin-top:16px">
-            Добро пожаловать!
-        </h2>
+    <div class="card">
+        <div class="card-title">📡 Состояние системы</div>
 
-        <p class="muted">
-            Личный кабинет Frost VPN.
-            Управляй своим профилем,
-            подпиской и настройками.
-        </p>
+        <div class="connection">
+            <div class="connection-icon">🌐</div>
+            <div>
+                <div class="connection-title">VPN-подключение</div>
+                <div class="connection-desc">
+                    <span class="status-dot"></span>
+                    <span class="status-text">Сервер не подключён</span>
+                </div>
+            </div>
+        </div>
 
-        <button class="action"
-        onclick="go('profile')">
-            👤 Открыть профиль
+        <div class="line"></div>
+
+        <div class="info">
+            <span>🔌 API</span>
+            <strong id="apiStatus">Проверка...</strong>
+        </div>
+
+        <div class="info">
+            <span>💎 Подписка</span>
+            <strong id="homeSubStatus">Проверка...</strong>
+        </div>
+
+        <button class="action" onclick="refreshAll()">
+            🔄 Обновить данные
         </button>
     </div>
 
     <div class="card">
-        <h2>📡 Состояние системы</h2>
-
-        <div class="info">
-            <span>🔌 API</span>
-            <span id="apiStatus" class="status">
-                Проверка...
-            </span>
-        </div>
-
-        <div class="info">
-            <span>🌐 VPN-сервер</span>
-            <span class="offline">
-                🔴 Не подключён
-            </span>
-        </div>
-
-        <button class="action"
-        onclick="refreshAll()">
-            🔄 Обновить
+        <div class="card-title">👤 Личный кабинет</div>
+        <p class="muted">
+            Посмотри информацию о своём аккаунте и управляй подпиской.
+        </p>
+        <button class="action secondary" onclick="go('profile')">
+            Открыть профиль →
         </button>
     </div>
 
@@ -358,24 +507,18 @@ button {
 
 <section id="profile" class="page">
 
+    <div class="section-heading">Мой профиль</div>
+    <div class="section-desc">Информация о твоём Telegram-аккаунте.</div>
+
     <div class="card">
         <div class="avatar-wrap">
 
-            <img id="avatar"
-            class="avatar"
-            alt="Аватар Telegram">
+            <img id="avatar" class="avatar" alt="Аватар">
 
-            <div id="avatarFallback"
-            class="avatar">👤</div>
+            <div id="avatarFallback" class="avatar">👤</div>
 
-            <div id="profileName" class="name">
-                Пользователь
-            </div>
-
-            <div id="profileUsername"
-            class="muted">
-                Telegram
-            </div>
+            <div id="profileName" class="name">Пользователь</div>
+            <div id="profileUsername" class="muted">Telegram</div>
 
         </div>
 
@@ -388,35 +531,20 @@ button {
 
         <div class="info">
             <span>📦 Подписка</span>
-            <span id="profileStatus"
-            class="status">
-                Проверка...
-            </span>
+            <strong id="profileStatus">Проверка...</strong>
         </div>
 
         <div class="info">
-            <span>🌐 Подключение</span>
-            <span class="offline">
-                Не настроено
-            </span>
+            <span>🌐 VPN</span>
+            <strong>Не настроено</strong>
         </div>
     </div>
 
-    <div class="card plan">
-        <span class="tag">💎 ТВОЙ ТАРИФ</span>
-
-        <h2 style="margin-top:15px">
-            Frost Free
-        </h2>
-
+    <div class="card">
+        <div class="card-title">🛡 Безопасность</div>
         <p class="muted">
-            Бесплатный тестовый тариф.
+            Данные аккаунта загружаются через Telegram WebApp и API Frost VPN.
         </p>
-
-        <button class="action"
-        onclick="go('subscription')">
-            💎 Управление тарифом
-        </button>
     </div>
 
 </section>
@@ -425,44 +553,35 @@ button {
 
 <section id="subscription" class="page">
 
-    <div class="card plan">
+    <div class="section-heading">Подписка</div>
+    <div class="section-desc">Твой тариф Frost VPN.</div>
 
-        <span class="tag">💎 FREE PLAN</span>
+    <div class="card">
+        <span class="eyebrow">💎 CURRENT PLAN</span>
 
-        <h2 style="margin-top:16px">
-            Frost Free
-        </h2>
+        <h2 style="margin-top:18px">Frost Free</h2>
 
-        <div class="info">
-            <span>💰 Стоимость</span>
-            <strong>Бесплатно</strong>
-        </div>
+        <div class="plan-price">0 €</div>
 
-        <div class="info">
-            <span>📦 Статус</span>
-            <span id="subStatus"
-            class="status">
-                Проверка...
-            </span>
-        </div>
+        <div class="feature">✓ Бесплатный тестовый тариф</div>
+        <div class="feature">✓ Личный кабинет</div>
+        <div class="feature">✓ Проверка статуса подписки</div>
+        <div class="feature">○ VPN-сервер пока не подключён</div>
 
         <div class="line"></div>
 
-        <p class="muted">
-            Тестовая подписка.
-            VPN-подключение пока недоступно.
-        </p>
+        <div class="info">
+            <span>Статус подписки</span>
+            <strong id="subStatus">Проверка...</strong>
+        </div>
 
-        <button class="action"
-        onclick="loadProfile()">
+        <button class="action" onclick="loadProfile()">
             🔄 Проверить подписку
         </button>
 
         <p class="muted">
-            Для активации подписки открой
-            раздел «Подписка» в Telegram-боте.
+            Это тестовая подписка. Реальное VPN-подключение станет доступно после запуска сервера.
         </p>
-
     </div>
 
 </section>
@@ -471,86 +590,85 @@ button {
 
 <section id="servers" class="page">
 
+    <div class="section-heading">Серверы</div>
+    <div class="section-desc">Доступные и запланированные локации.</div>
+
     <div class="card">
 
-        <h2>🌍 Локации серверов</h2>
-
         <div class="server">
-            <div class="server-name">
-                🇳🇱 Нидерланды
+            <div>
+                <div class="server-name">🇳🇱 Нидерланды</div>
+                <div class="server-desc">Европа</div>
             </div>
-            <div class="offline">
-                🔴 Не подключён
-            </div>
+            <div class="server-status">🔴 Offline</div>
         </div>
 
         <div class="server">
-            <div class="server-name">
-                🇩🇪 Германия
+            <div>
+                <div class="server-name">🇩🇪 Германия</div>
+                <div class="server-desc">Европа</div>
             </div>
-            <div class="offline">
-                🔴 Не подключён
-            </div>
+            <div class="server-status">🔴 Offline</div>
         </div>
 
         <div class="server">
-            <div class="server-name">
-                🇫🇮 Финляндия
+            <div>
+                <div class="server-name">🇫🇮 Финляндия</div>
+                <div class="server-desc">Северная Европа</div>
             </div>
-            <div class="offline">
-                🔴 Не подключён
-            </div>
+            <div class="server-status">🔴 Offline</div>
         </div>
 
         <div class="server">
-            <div class="server-name">
-                🇺🇸 США
+            <div>
+                <div class="server-name">🇺🇸 США</div>
+                <div class="server-desc">Северная Америка</div>
             </div>
-            <div class="offline">
-                🔴 Не подключён
-            </div>
+            <div class="server-status">🔴 Offline</div>
         </div>
 
         <p class="muted">
-            Локации запланированы.
-            Серверы ещё не запущены.
+            Эти локации пока запланированы. Серверы ещё не запущены.
         </p>
 
     </div>
 
 </section>
 
-<!-- ПОДДЕРЖКА -->
+<!-- ПОМОЩЬ -->
 
 <section id="support" class="page">
 
-    <div class="card">
+    <div class="section-heading">Поддержка</div>
+    <div class="section-desc">Помощь и информация о приложении.</div>
 
-        <h2>🛟 Поддержка</h2>
+    <div class="card">
+        <div class="card-title">🛟 Нужна помощь?</div>
 
         <p class="muted">
-            Если возникла проблема,
-            сообщи администратору
-            Frost VPN через бота.
+            Если возникла проблема, сообщи администратору Frost VPN через Telegram-бота.
         </p>
 
         <div class="line"></div>
 
         <div class="info">
-            <span>Версия приложения</span>
-            <strong>2.1</strong>
-        </div>
-
-        <div class="info">
-            <span>Сервис</span>
+            <span>Приложение</span>
             <strong>Frost VPN</strong>
         </div>
 
-        <button class="action"
-        onclick="refreshAll()">
+        <div class="info">
+            <span>Версия</span>
+            <strong>2.3</strong>
+        </div>
+
+        <div class="info">
+            <span>API</span>
+            <strong id="supportApi">Проверка...</strong>
+        </div>
+
+        <button class="action" onclick="refreshAll()">
             🔄 Проверить систему
         </button>
-
     </div>
 
 </section>
@@ -561,61 +679,48 @@ button {
 
 <nav class="nav">
 
-    <button class="active"
-    data-page="home"
-    onclick="go('home')">
+    <button class="active" data-page="home" onclick="go('home')">
         <span>🏠</span>Главная
     </button>
 
-    <button data-page="profile"
-    onclick="go('profile')">
+    <button data-page="profile" onclick="go('profile')">
         <span>👤</span>Профиль
     </button>
 
-    <button data-page="subscription"
-    onclick="go('subscription')">
+    <button data-page="subscription" onclick="go('subscription')">
         <span>💎</span>Тариф
     </button>
 
-    <button data-page="servers"
-    onclick="go('servers')">
+    <button data-page="servers" onclick="go('servers')">
         <span>🌍</span>Серверы
     </button>
 
-    <button data-page="support"
-    onclick="go('support')">
+    <button data-page="support" onclick="go('support')">
         <span>🛟</span>Помощь
     </button>
 
 </nav>
 
 <script>
-const API_URL =
-"https://1qg9fygzyg.apps.bot-hosting.cloud";
+const API_URL = "https://1qg9fygzyg.apps.bot-hosting.cloud";
 
 const tg = window.Telegram?.WebApp;
 
 function setText(id, value) {
     const element = document.getElementById(id);
-
-    if (element) {
-        element.textContent = value;
-    }
+    if (element) element.textContent = value;
 }
 
 function go(page) {
-    document.querySelectorAll(".page")
-        .forEach(el => {
-            el.classList.remove("active");
-        });
+    document.querySelectorAll(".page").forEach(el => {
+        el.classList.remove("active");
+    });
 
-    document.querySelectorAll(".nav button")
-        .forEach(el => {
-            el.classList.remove("active");
-        });
+    document.querySelectorAll(".nav button").forEach(el => {
+        el.classList.remove("active");
+    });
 
-    document.getElementById(page)
-        ?.classList.add("active");
+    document.getElementById(page)?.classList.add("active");
 
     document.querySelector(
         '[data-page="' + page + '"]'
@@ -627,6 +732,7 @@ function go(page) {
 function setStatus(value) {
     setText("profileStatus", value);
     setText("subStatus", value);
+    setText("homeSubStatus", value);
 }
 
 function showTelegramUser() {
@@ -639,41 +745,25 @@ function showTelegramUser() {
         user.last_name
     ].filter(Boolean).join(" ");
 
-    setText(
-        "profileName",
-        name || "Пользователь"
-    );
-
-    setText(
-        "telegramId",
-        String(user.id)
-    );
+    setText("profileName", name || "Пользователь");
+    setText("telegramId", String(user.id));
 
     setText(
         "profileUsername",
-        user.username
-            ? "@" + user.username
-            : "Telegram"
+        user.username ? "@" + user.username : "Telegram"
     );
 
     if (user.photo_url) {
-        const img =
-            document.getElementById("avatar");
+        const img = document.getElementById("avatar");
 
         img.onload = function() {
             img.style.display = "inline-block";
-
-            document.getElementById(
-                "avatarFallback"
-            ).style.display = "none";
+            document.getElementById("avatarFallback").style.display = "none";
         };
 
         img.onerror = function() {
             img.style.display = "none";
-
-            document.getElementById(
-                "avatarFallback"
-            ).style.display = "grid";
+            document.getElementById("avatarFallback").style.display = "grid";
         };
 
         img.src = user.photo_url;
@@ -682,24 +772,19 @@ function showTelegramUser() {
 
 async function checkApi() {
     setText("apiStatus", "Проверка...");
+    setText("supportApi", "Проверка...");
 
     try {
-        const response = await fetch(
-            API_URL + "/health"
-        );
+        const response = await fetch(API_URL + "/health");
 
-        setText(
-            "apiStatus",
-            response.ok
-                ? "🟢 Онлайн"
-                : "🔴 Ошибка"
-        );
+        const status = response.ok ? "🟢 Онлайн" : "🔴 Ошибка";
+
+        setText("apiStatus", status);
+        setText("supportApi", status);
 
     } catch (error) {
-        setText(
-            "apiStatus",
-            "🔴 Недоступен"
-        );
+        setText("apiStatus", "🔴 Недоступен");
+        setText("supportApi", "🔴 Недоступен");
     }
 }
 
@@ -730,7 +815,6 @@ async function loadProfile() {
         }
 
         const data = await response.json();
-
         const sub = data.subscription || {};
 
         const active =
@@ -740,12 +824,8 @@ async function loadProfile() {
 
         if (active === true || active === 1) {
             setStatus("🟢 Активна");
-
-        } else if (
-            active === false || active === 0
-        ) {
+        } else if (active === false || active === 0) {
             setStatus("🔴 Неактивна");
-
         } else {
             setStatus("⚪ Нет данных");
         }
@@ -773,20 +853,11 @@ function createSnow() {
         snow.className = "snow";
         snow.textContent = "❄";
 
-        snow.style.left =
-            Math.random() * 100 + "vw";
-
-        snow.style.fontSize =
-            8 + Math.random() * 10 + "px";
-
-        snow.style.opacity =
-            0.15 + Math.random() * 0.35;
-
-        snow.style.animationDuration =
-            12 + Math.random() * 18 + "s";
-
-        snow.style.animationDelay =
-            -Math.random() * 25 + "s";
+        snow.style.left = Math.random() * 100 + "vw";
+        snow.style.fontSize = 8 + Math.random() * 10 + "px";
+        snow.style.opacity = 0.15 + Math.random() * 0.35;
+        snow.style.animationDuration = 12 + Math.random() * 18 + "s";
+        snow.style.animationDelay = -Math.random() * 25 + "s";
 
         document.body.appendChild(snow);
     }
@@ -800,8 +871,8 @@ if (tg) {
 showTelegramUser();
 refreshAll();
 createSnow();
-
 </script>
 
 </body>
 </html>
+```
