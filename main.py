@@ -258,10 +258,29 @@ def init_db():
             )
         """)
         now = datetime.now(timezone.utc).isoformat()
-        connection.execute("""
+        default_plans = [
+            ("frost_mini", "Frost Mini", 29, 7, 5, 1, now),
+            ("frost_start", "Frost Start", 79, 30, 15, 1, now),
+            ("frost_basic", "Frost Basic", 129, 30, 30, 1, now),
+            ("frost_plus", "Frost Plus", 179, 30, 60, 1, now),
+            ("frost_pro", "Frost Pro", 249, 30, 100, 1, now),
+            ("frost_pro_plus", "Frost Pro+", 349, 30, 200, 1, now),
+            ("frost_ultra", "Frost Ultra", 499, 90, 300, 1, now),
+            ("frost_ultra_plus", "Frost Ultra+", 799, 180, 500, 1, now),
+            ("frost_max", "Frost Max", 1199, 365, 1024, 1, now),
+        ]
+        connection.executemany("""
             INSERT OR IGNORE INTO subscription_plans
                 (code, title, price_rub, duration_days, quota_gb, active, updated_at)
-            VALUES ('frost_pro', 'Frost Pro', 249, 90, 100, 1, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, default_plans)
+        # Correct the original built-in Pro seed (90 days) to the published
+        # catalogue value (30 days), without overwriting later admin edits.
+        connection.execute("""
+            UPDATE subscription_plans
+            SET duration_days = 30, updated_at = ?
+            WHERE code = 'frost_pro' AND price_rub = 249
+              AND duration_days = 90 AND quota_gb = 100
         """, (now,))
 
 
@@ -1129,9 +1148,9 @@ def create_api_app():
                     current_expiry = datetime.fromisoformat(existing["expires_at"])
                     if current_expiry.tzinfo is None:
                         current_expiry = current_expiry.replace(tzinfo=timezone.utc)
-                    # Allow replacing the free trial, but don't let a test click
-                    # repeatedly renew an already activated catalogue plan.
-                    if current_expiry > now and existing["plan"] not in ("trial", "free", "promo"):
+                    # Prevent duplicate activation of the same active test plan.
+                    # Switching to a different catalogue plan remains available for testing.
+                    if current_expiry > now and existing["plan"] == code:
                         return jsonify({"error": "subscription_already_active"}), 409
                 except ValueError:
                     return jsonify({"error": "subscription_expiry_invalid"}), 409
