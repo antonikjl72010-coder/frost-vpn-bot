@@ -1279,7 +1279,7 @@ def create_api_app():
                 return jsonify(error="rate_limited"), 429
             ticket = c.execute("INSERT INTO support_tickets(user_id,message,created_at) VALUES(?,?,?)", (user["id"], message, now)).lastrowid
         try:
-            payload = {"chat_id": destination, "text": f"🛟 FrostVPN · Заявка #{ticket}\nПользователь: {user['id']}\n\n{message}\n\nОтвет: /reply {ticket} текст ответа"}
+            payload = {"chat_id": destination, "text": f"❄️ FrostVPN | ПОДДЕРЖКА\n━━━━━━━━━━━━━━\n🆕 Новая заявка #{ticket}\n👤 Пользователь: {user['id']}\n\n💬 {message}\n\n🟠 Требуется администратор", "reply_markup": {"inline_keyboard": [[{"text": "📥 Взять тикет", "callback_data": f"ticket_take:{ticket}"}]]}}
             req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
             with urlopen(req, timeout=12) as response:
                 if not json.loads(response.read()).get("ok"):
@@ -2031,6 +2031,51 @@ def run_api():
     api.run(host="0.0.0.0", port=port, threaded=True, use_reloader=False)
 
 
+def ensure_ticket_claims(c):
+    c.execute("CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, reply TEXT, replied_at TEXT)")
+    cols = {r["name"] for r in c.execute("PRAGMA table_info(support_tickets)")}
+    for name, kind in (("assigned_to", "INTEGER"), ("assigned_name", "TEXT")):
+        if name not in cols:
+            c.execute(f"ALTER TABLE support_tickets ADD COLUMN {name} {kind}")
+
+
+async def ticket_take(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    if not q or not update.effective_user:
+        return
+    uid = update.effective_user.id
+    owner = os.getenv("FROST_OWNER_ID", "").strip()
+    ticket = int(q.data.split(":")[1])
+    name = update.effective_user.full_name
+    with db_connection() as c:
+        allowed = (owner.isdigit() and uid == int(owner)) or bool(c.execute("SELECT 1 FROM app_admins WHERE user_id=?", (uid,)).fetchone())
+        if not allowed:
+            await q.answer("Доступ только для администраторов.", show_alert=True)
+            return
+        ensure_ticket_claims(c)
+        changed = c.execute("UPDATE support_tickets SET assigned_to=?, assigned_name=? WHERE id=? AND assigned_to IS NULL AND replied_at IS NULL", (uid, name, ticket)).rowcount
+        row = c.execute("SELECT * FROM support_tickets WHERE id=?", (ticket,)).fetchone()
+        recipients = {r["user_id"] for r in c.execute("SELECT user_id FROM app_admins").fetchall()}
+    if not changed:
+        await q.answer("Тикет уже взят или закрыт.", show_alert=True)
+        return
+    await q.answer("Тикет взят!")
+    notice = f"❄️ FrostVPN | ПОДДЕРЖКА\n━━━━━━━━━━━━━━\n🟢 {name} взял тикет #{ticket} и начал работать с ним.\n\n💬 {row['message']}\n\nОтвет: /reply {ticket} текст ответа"
+    try:
+        await q.edit_message_text(notice)
+    except Exception as e:
+        print(f"Ticket edit failed: {e}")
+    if owner.isdigit():
+        recipients.add(int(owner))
+    for admin in recipients:
+        if admin == uid:
+            continue
+        try:
+            await context.bot.send_message(chat_id=admin, text=notice)
+        except Exception as e:
+            print(f"Ticket notification failed: {e}")
+
+
 async def support_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_chat or not update.message:
         return
@@ -2067,8 +2112,11 @@ def main():
         raise RuntimeError("BOT_TOKEN environment variable is required.")
 
     init_db()
+    with db_connection() as c:
+        ensure_ticket_claims(c)
 
     application = Application.builder().token(BOT_TOKEN).build()
+    application.add_handler(CallbackQueryHandler(ticket_take, pattern=r"^ticket_take:\\d+$"))
     application.add_handler(CommandHandler("reply", support_reply))
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:"))
