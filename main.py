@@ -221,6 +221,9 @@ def init_db():
             )
         """)
         connection.execute("CREATE INDEX IF NOT EXISTS idx_telegram_profiles_username_nocase ON telegram_profiles(username COLLATE NOCASE)")
+        profile_columns = {row["name"] for row in connection.execute("PRAGMA table_info(telegram_profiles)").fetchall()}
+        if "photo_url" not in profile_columns:
+            connection.execute("ALTER TABLE telegram_profiles ADD COLUMN photo_url TEXT")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS subscription_plans (
                 code TEXT PRIMARY KEY,
@@ -1102,12 +1105,14 @@ def create_api_app():
             return None, None
         with db_connection() as connection:
             connection.execute("""
-                INSERT INTO telegram_profiles (user_id, username, first_name, last_name, updated_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO telegram_profiles (user_id, username, first_name, last_name, photo_url, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     username=excluded.username, first_name=excluded.first_name,
-                    last_name=excluded.last_name, updated_at=excluded.updated_at
-            """, (user["id"], user.get("username"), user.get("first_name"), user.get("last_name"), datetime.now(timezone.utc).isoformat()))
+                    last_name=excluded.last_name,
+                    photo_url=COALESCE(excluded.photo_url, telegram_profiles.photo_url),
+                    updated_at=excluded.updated_at
+            """, (user["id"], user.get("username"), user.get("first_name"), user.get("last_name"), user.get("photo_url"), datetime.now(timezone.utc).isoformat()))
         owner_id = os.getenv("FROST_OWNER_ID", "").strip()
         if owner_id.isdigit() and user["id"] == int(owner_id):
             return user, "owner"
@@ -1540,9 +1545,13 @@ def create_api_app():
                 )
             return jsonify({"ok": True, "user_id": target_id}), 200
         with db_connection() as connection:
-            rows = connection.execute(
-                "SELECT user_id, added_by, created_at FROM app_admins ORDER BY created_at DESC"
-            ).fetchall()
+            rows = connection.execute("""
+                SELECT a.user_id, a.added_by, a.created_at,
+                       p.username, p.first_name, p.last_name, p.photo_url
+                FROM app_admins a
+                LEFT JOIN telegram_profiles p ON p.user_id = a.user_id
+                ORDER BY a.created_at DESC
+            """).fetchall()
         return jsonify({"admins": [dict(row) for row in rows]}), 200
 
     @api.route("/webapp/admin/admins/<int:target_id>", methods=["DELETE", "OPTIONS"])
