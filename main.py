@@ -1005,6 +1005,123 @@ def create_api_app():
             return jsonify({"error": "invalid_or_expired_init_data"}), 401
         return jsonify({"user_id": user["id"], "role": role}), 200
 
+
+    @api.route("/webapp/admin/summary", methods=["POST", "OPTIONS"])
+    def webapp_admin_summary():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        with db_connection() as connection:
+            total = connection.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
+            active = connection.execute("SELECT COUNT(*) AS n FROM users WHERE active = 1").fetchone()["n"]
+            promo_count = connection.execute("SELECT COUNT(*) AS n FROM promo_codes WHERE active = 1").fetchone()["n"]
+        return jsonify({"total_users": total, "active_subscriptions": active,
+                        "inactive_subscriptions": total-active, "active_promos": promo_count,
+                        "vpn_server": "not_connected"}), 200
+
+    @api.route("/webapp/admin/users", methods=["POST", "OPTIONS"])
+    def webapp_admin_users():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        body = request.get_json(silent=True) or {}
+        try:
+            limit = min(max(int(body.get("limit", 50)), 1), 100)
+            offset = max(int(body.get("offset", 0)), 0)
+        except (TypeError, ValueError):
+            return jsonify({"error": "invalid_pagination"}), 400
+        q = str(body.get("q", "")).strip()
+        with db_connection() as connection:
+            if q.isdigit():
+                rows = connection.execute("""
+                    SELECT user_id, active, plan, started_at, expires_at, quota_gb
+                    FROM users WHERE CAST(user_id AS TEXT) LIKE ?
+                    ORDER BY user_id DESC LIMIT ? OFFSET ?
+                """, (f"%{q}%", limit, offset)).fetchall()
+                total = connection.execute(
+                    "SELECT COUNT(*) AS n FROM users WHERE CAST(user_id AS TEXT) LIKE ?", (f"%{q}%",)
+                ).fetchone()["n"]
+            else:
+                rows = connection.execute("""
+                    SELECT user_id, active, plan, started_at, expires_at, quota_gb
+                    FROM users ORDER BY user_id DESC LIMIT ? OFFSET ?
+                """, (limit, offset)).fetchall()
+                total = connection.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
+        return jsonify({"users": [dict(row) for row in rows], "total": total}), 200
+
+    @api.route("/webapp/admin/users/<int:user_id>/subscription", methods=["POST", "OPTIONS"])
+    def webapp_admin_change_subscription(user_id):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        actor, role = auth
+        body = request.get_json(silent=True) or {}
+        action = body.get("action")
+        now = datetime.now(timezone.utc)
+        with db_connection() as connection:
+            row = connection.execute(
+                "SELECT active, expires_at FROM users WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            if row is None:
+                return jsonify({"error": "user_not_found"}), 404
+            if action == "deactivate":
+                connection.execute("UPDATE users SET active=0 WHERE user_id=?", (user_id,))
+            elif action == "activate":
+                connection.execute("UPDATE users SET active=1 WHERE user_id=?", (user_id,))
+            elif action == "extend_days":
+                try:
+                    days = int(body.get("days", 0))
+                except (TypeError, ValueError):
+                    return jsonify({"error": "invalid_days"}), 400
+                if days < 1 or days > 365:
+                    return jsonify({"error": "days_out_of_range"}), 400
+                base = now
+                if row["expires_at"]:
+                    try:
+                        old = datetime.fromisoformat(row["expires_at"])
+                        if old.tzinfo is None:
+                            old = old.replace(tzinfo=timezone.utc)
+                        if old > base:
+                            base = old
+                    except ValueError:
+                        return jsonify({"error": "invalid_existing_expiry"}), 409
+                expiry = (base + timedelta(days=days)).isoformat()
+                connection.execute(
+                    "UPDATE users SET active=1, expires_at=? WHERE user_id=?", (expiry, user_id)
+                )
+            else:
+                return jsonify({"error": "unknown_action"}), 400
+            details = json.dumps({"action": action, "actor": actor["id"], "role": role}, ensure_ascii=False)
+            connection.execute(
+                "INSERT INTO admin_audit (action,user_id,details,created_at) VALUES (?,?,?,?)",
+                (action, user_id, details, now.isoformat())
+            )
+            updated = connection.execute(
+                "SELECT user_id,active,plan,started_at,expires_at,quota_gb FROM users WHERE user_id=?",
+                (user_id,)
+            ).fetchone()
+        return jsonify({"ok": True, "user": dict(updated)}), 200
+
+    @api.route("/webapp/admin/audit", methods=["POST", "OPTIONS"])
+    def webapp_admin_audit():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        with db_connection() as connection:
+            rows = connection.execute("""
+                SELECT id,action,user_id,details,created_at FROM admin_audit
+                ORDER BY id DESC LIMIT 100
+            """).fetchall()
+        return jsonify({"events": [dict(row) for row in rows]}), 200
+
     @api.route("/webapp/admin/admins", methods=["GET", "POST", "OPTIONS"])
     def webapp_admins():
         if request.method == "OPTIONS":
