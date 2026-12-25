@@ -1853,7 +1853,7 @@ def create_api_app():
             if q.isdigit():
                 rows = connection.execute("""
                     SELECT u.user_id, u.active, u.plan, u.started_at, u.expires_at, u.quota_gb,
-                           p.username, p.first_name
+                           p.username, p.first_name, p.last_name, p.photo_url
                     FROM users u LEFT JOIN telegram_profiles p ON p.user_id=u.user_id
                     WHERE CAST(u.user_id AS TEXT) LIKE ?
                     ORDER BY u.user_id DESC LIMIT ? OFFSET ?
@@ -1864,7 +1864,7 @@ def create_api_app():
             elif q:
                 rows = connection.execute("""
                     SELECT u.user_id, u.active, u.plan, u.started_at, u.expires_at, u.quota_gb,
-                           p.username, p.first_name
+                           p.username, p.first_name, p.last_name, p.photo_url
                     FROM users u JOIN telegram_profiles p ON p.user_id=u.user_id
                     WHERE LOWER(COALESCE(p.username,'')) LIKE ?
                     ORDER BY u.user_id DESC LIMIT ? OFFSET ?
@@ -1876,7 +1876,7 @@ def create_api_app():
             else:
                 rows = connection.execute("""
                     SELECT u.user_id, u.active, u.plan, u.started_at, u.expires_at, u.quota_gb,
-                           p.username, p.first_name
+                           p.username, p.first_name, p.last_name, p.photo_url
                     FROM users u LEFT JOIN telegram_profiles p ON p.user_id=u.user_id
                     ORDER BY u.user_id DESC LIMIT ? OFFSET ?
                 """, (limit, offset)).fetchall()
