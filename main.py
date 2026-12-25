@@ -1,6 +1,7 @@
 """Telegram bot entry point for Frost VPN."""
 
 import os
+from html import escape
 import secrets
 import sqlite3
 from contextlib import contextmanager
