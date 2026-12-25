@@ -1384,7 +1384,7 @@ def create_api_app():
         if row["status"] == "closed":
             return jsonify(error="ticket_closed"), 409
         try:
-            payload = {"chat_id": row["user_id"], "text": f"🛟 FrostVPN · Ответ поддержки #{ticket}\\n\\n{answer}"}
+            payload = {"chat_id": row["user_id"], "text": f"🛟 FrostVPN · Ответ поддержки #{ticket}\n\n{answer}"}
             req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
             with urlopen(req, timeout=12) as response:
                 if not json.loads(response.read()).get("ok"):
