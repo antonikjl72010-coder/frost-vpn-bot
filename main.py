@@ -1026,8 +1026,11 @@ def create_api_app():
         with db_connection() as connection:
             row = connection.execute(
                 """
-                SELECT active, plan, expires_at, quota_gb, used_bytes, bonus_gb, bonus_month
-                FROM users WHERE user_id = ?
+                SELECT u.active, u.plan, u.expires_at, u.quota_gb, u.used_bytes,
+                       u.bonus_gb, u.bonus_month, p.title AS plan_title
+                FROM users u
+                LEFT JOIN subscription_plans p ON p.code = u.plan
+                WHERE u.user_id = ?
                 """,
                 (user["id"],),
             ).fetchone()
@@ -1073,6 +1076,7 @@ def create_api_app():
             "subscription": {
                 "active": active,
                 "plan": plan,
+                "plan_title": (row["plan_title"] if row is not None else None),
                 "expires_at": expires_at,
                 "quota_gb": quota_gb,
                 "used_gb": used_gb,
@@ -1093,7 +1097,68 @@ def create_api_app():
                 FROM subscription_plans WHERE active = 1 ORDER BY price_rub
             """).fetchall()
         return jsonify({"plans": [dict(row) for row in rows],
-                        "payment_mode": "not_configured"}), 200
+                        "payment_mode": "test_only"}), 200
+
+    @api.route("/webapp/plans/test-activate", methods=["POST", "OPTIONS"])
+    def webapp_test_activate_plan():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        user = verify_telegram_init_data(body.get("initData", ""))
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+
+        code = str(body.get("code", "")).strip().lower()
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+        with db_connection() as connection:
+            plan = connection.execute("""
+                SELECT code, title, duration_days, quota_gb
+                FROM subscription_plans
+                WHERE code = ? AND active = 1
+            """, (code,)).fetchone()
+            if plan is None:
+                return jsonify({"error": "plan_not_found_or_inactive"}), 404
+
+            existing = connection.execute(
+                "SELECT active, expires_at FROM users WHERE user_id = ?",
+                (user["id"],),
+            ).fetchone()
+            if existing and existing["active"] and existing["expires_at"]:
+                try:
+                    current_expiry = datetime.fromisoformat(existing["expires_at"])
+                    if current_expiry.tzinfo is None:
+                        current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+                    if current_expiry > now:
+                        return jsonify({"error": "subscription_already_active"}), 409
+                except ValueError:
+                    return jsonify({"error": "subscription_expiry_invalid"}), 409
+
+            expires_at = (now + timedelta(days=int(plan["duration_days"]))).isoformat()
+            connection.execute("""
+                INSERT INTO users
+                    (user_id, active, plan, started_at, expires_at, quota_gb, used_bytes, bonus_gb, bonus_month)
+                VALUES (?, 1, ?, ?, ?, ?, 0, 0, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    active=1, plan=excluded.plan, started_at=excluded.started_at,
+                    expires_at=excluded.expires_at, quota_gb=excluded.quota_gb,
+                    used_bytes=0, bonus_gb=0, bonus_month=excluded.bonus_month
+            """, (user["id"], plan["code"], now_text, expires_at,
+                  int(plan["quota_gb"]), now.strftime("%Y-%m")))
+
+        return jsonify({
+            "ok": True,
+            "mode": "test",
+            "plan": {
+                "code": plan["code"],
+                "title": plan["title"],
+                "duration_days": int(plan["duration_days"]),
+                "quota_gb": int(plan["quota_gb"]),
+            },
+            "expires_at": expires_at,
+            "payment": "not_charged",
+            "vpn_server": "not_connected",
+        }), 200
 
     # Mini App role-based administration. All permissions are verified server-side
     # from Telegram-signed initData; browser-supplied role names are never trusted.
