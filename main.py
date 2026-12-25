@@ -1449,6 +1449,52 @@ def create_api_app():
             return jsonify(error="delivery_failed"), 502
         return jsonify(ok=True)
 
+    @api.route("/webapp/admin/team-reminder", methods=["POST", "OPTIONS"])
+    def admin_team_reminder():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("owner")
+        if error:
+            return error
+        if not BOT_TOKEN:
+            return jsonify(error="bot_token_missing"), 503
+
+        message = (
+            "📢 FROSTVPN · СООБЩЕНИЕ ДЛЯ КОМАНДЫ\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            "Всем администраторам необходимо вступить в наши закрытые ресурсы:\n\n"
+            "👥 АДМИНСКАЯ ГРУППА\n"
+            "https://t.me/+nrzGH1omyoFiYmYy\n\n"
+            "📣 АДМИНСКИЙ КАНАЛ\n"
+            "https://t.me/+jMxSaCvsUkxkMDgy\n\n"
+            "В группе проходит общение команды, а в канале публикуются важные объявления и обновления.\n\n"
+            "Пожалуйста, вступите в оба ресурса!"
+        )
+        with db_connection() as connection:
+            rows = connection.execute(
+                "SELECT user_id FROM app_admins ORDER BY created_at"
+            ).fetchall()
+        sent = 0
+        failed = 0
+        for row in rows:
+            try:
+                payload = {"chat_id": int(row["user_id"]), "text": message}
+                req = URLRequest(
+                    "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage",
+                    data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urlopen(req, timeout=12) as response:
+                    result = json.loads(response.read())
+                    if not result.get("ok"):
+                        failed += 1
+                    else:
+                        sent += 1
+            except Exception:
+                failed += 1
+        return jsonify(ok=True, total=len(rows), sent=sent, failed=failed), 200
+
     # Mini App role-based administration. All permissions are verified server-side
     # from Telegram-signed initData; browser-supplied role names are never trusted.
     def miniapp_actor():
