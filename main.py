@@ -1,40 +1,117 @@
+"""Telegram bot entry point for Frost VPN."""
 
 import os
+import secrets
 import sqlite3
+from datetime import datetime, timezone
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Update,
+    WebAppInfo,
+)
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    ContextTypes,
+)
 
-TOKEN = os.environ["BOT_TOKEN"]
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
+BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-DB = "frostvpn.db"
+
+
+def db_connection():
+    """Return a SQLite connection with named-column access."""
+    connection = sqlite3.connect(DB_PATH, timeout=30)
+    connection.row_factory = sqlite3.Row
+    return connection
 
 
 def init_db():
-    with sqlite3.connect(DB) as con:
-        con.execute("""
+    """Create the shared users table and apply compatible migrations."""
+    with db_connection() as connection:
+        connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS users (
                 user_id INTEGER PRIMARY KEY,
-                token TEXT,
-                active INTEGER DEFAULT 1
+                token TEXT UNIQUE,
+                active INTEGER NOT NULL DEFAULT 0
             )
-        """)
+            """
+        )
+
+        columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(users)"
+            ).fetchall()
+        }
+
+        migrations = {
+            "plan": (
+                "ALTER TABLE users ADD COLUMN "
+                "plan TEXT NOT NULL DEFAULT 'free'"
+            ),
+            "started_at": (
+                "ALTER TABLE users ADD COLUMN started_at TEXT"
+            ),
+            "expires_at": (
+                "ALTER TABLE users ADD COLUMN expires_at TEXT"
+            ),
+            "quota_gb": (
+                "ALTER TABLE users ADD COLUMN "
+                "quota_gb INTEGER NOT NULL DEFAULT 30"
+            ),
+            "used_bytes": (
+                "ALTER TABLE users ADD COLUMN "
+                "used_bytes INTEGER NOT NULL DEFAULT 0"
+            ),
+            "last_reset_month": (
+                "ALTER TABLE users ADD COLUMN last_reset_month TEXT"
+            ),
+        }
+
+        for column, statement in migrations.items():
+            if column not in columns:
+                connection.execute(statement)
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    keyboard = [[InlineKeyboardButton(
-        "❄️ Открыть Frost VPN",
-        web_app=WebAppInfo(url=APP_URL)
-    )]]
+async def start(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    """Send the Mini App launch button."""
+    if update.message is None:
+        return
+
+    keyboard = [
+        [
+            InlineKeyboardButton(
+                "❄️ Открыть Frost VPN",
+                web_app=WebAppInfo(url=APP_URL),
+            )
+        ]
+    ]
 
     await update.message.reply_text(
         "❄️ Добро пожаловать в Frost VPN!\n\n"
-        "Открой наше приложение:",
-        reply_markup=InlineKeyboardMarkup(keyboard)
+        "Открой личный кабинет:",
+        reply_markup=InlineKeyboardMarkup(keyboard),
     )
 
 
-async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def status(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    """Show the current service status without claiming VPN is online."""
+    if update.message is None:
+        return
+
     await update.message.reply_text(
         "🟢 Telegram-бот работает.\n"
         "🌐 Mini App опубликован.\n"
@@ -42,91 +119,149 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def subscribe(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    import secrets
-    user_id = update.effective_user.id
+async def subscribe(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    """Create or reactivate a clearly labelled test subscription."""
+    if update.message is None or update.effective_user is None:
+        return
 
-    with sqlite3.connect(DB) as con:
-        row = con.execute(
+    user_id = update.effective_user.id
+    now = datetime.now(timezone.utc).isoformat()
+
+    with db_connection() as connection:
+        row = connection.execute(
             "SELECT token, active FROM users WHERE user_id = ?",
-            (user_id,)
+            (user_id,),
         ).fetchone()
 
-        if row and row[1]:
-            token = row[0]
+        if row and row["token"]:
+            token = row["token"]
+            connection.execute(
+                """
+                UPDATE users
+                SET active = 1,
+                    plan = 'free',
+                    started_at = COALESCE(started_at, ?)
+                WHERE user_id = ?
+                """,
+                (now, user_id),
+            )
         else:
             token = secrets.token_urlsafe(32)
-            con.execute(
-                "INSERT OR REPLACE INTO users VALUES (?, ?, 1)",
-                (user_id, token)
+            connection.execute(
+                """
+                INSERT INTO users (user_id, token, active, plan, started_at)
+                VALUES (?, ?, 1, 'free', ?)
+                """,
+                (user_id, token, now),
             )
 
     await update.message.reply_text(
-        "❄️ Тестовый код подписки:\n"
+        "❄️ Тестовый код Frost VPN:\n"
         f"{token}\n\n"
-        "⚠️ Это пока не VPN-ссылка."
+        "⚠️ Это не VPN-ссылка. Реальный VPN-сервер пока не подключён."
     )
 
 
-async def my_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    with sqlite3.connect(DB) as con:
-        row = con.execute(
+async def my_subscription(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    """Show the user's test subscription status."""
+    if update.message is None or update.effective_user is None:
+        return
+
+    with db_connection() as connection:
+        row = connection.execute(
             "SELECT token, active FROM users WHERE user_id = ?",
-            (update.effective_user.id,)
+            (update.effective_user.id,),
         ).fetchone()
 
-    if not row:
-        await update.message.reply_text("У тебя пока нет подписки.")
-    elif not row[1]:
-        await update.message.reply_text("Подписка отключена.")
+    if row is None:
+        message = "У тебя пока нет тестовой подписки."
+    elif not row["active"]:
+        message = "Тестовая подписка отключена."
     else:
-        await update.message.reply_text(
-            f"❄️ Твой тестовый код:\n{row[0]}"
+        message = (
+            "❄️ Твой тестовый код:\n"
+            f"{row['token']}\n\n"
+            "⚠️ Это не VPN-ссылка."
         )
 
+    await update.message.reply_text(message)
 
-async def cancel_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    with sqlite3.connect(DB) as con:
-        con.execute(
+
+async def cancel_subscription(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    """Deactivate the test subscription."""
+    if update.message is None or update.effective_user is None:
+        return
+
+    with db_connection() as connection:
+        connection.execute(
             "UPDATE users SET active = 0 WHERE user_id = ?",
-            (update.effective_user.id,)
+            (update.effective_user.id,),
         )
 
-    await update.message.reply_text("Подписка отключена.")
+    await update.message.reply_text("Тестовая подписка отключена.")
 
 
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def help_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    """List available bot commands."""
+    if update.message is None:
+        return
+
     await update.message.reply_text(
         "/start — открыть приложение\n"
-        "/status — статус\n"
-        "/subscribe — подписка\n"
+        "/status — статус сервисов\n"
+        "/subscribe — создать тестовую подписку\n"
         "/my_subscription — моя подписка\n"
-        "/cancel_subscription — отключить подписку"
+        "/cancel_subscription — отключить тестовую подписку"
     )
 
 
 def main():
+    """Initialize storage and start the Telegram webhook."""
+    if not BOT_TOKEN:
+        raise RuntimeError("BOT_TOKEN environment variable is required.")
+
+    host = os.getenv("RENDER_EXTERNAL_HOSTNAME")
+    if not host:
+        raise RuntimeError(
+            "RENDER_EXTERNAL_HOSTNAME environment variable is required."
+        )
+
     init_db()
 
-    app = Application.builder().token(TOKEN).build()
+    application = Application.builder().token(BOT_TOKEN).build()
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("status", status))
+    application.add_handler(CommandHandler("subscribe", subscribe))
+    application.add_handler(
+        CommandHandler("my_subscription", my_subscription)
+    )
+    application.add_handler(
+        CommandHandler("cancel_subscription", cancel_subscription)
+    )
 
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("help", help_command))
-    app.add_handler(CommandHandler("status", status))
-    app.add_handler(CommandHandler("subscribe", subscribe))
-    app.add_handler(CommandHandler("my_subscription", my_subscription))
-    app.add_handler(CommandHandler("cancel_subscription", cancel_subscription))
+    port = int(os.getenv("PORT", "10000"))
+    webhook_url = f"https://{host}/telegram"
 
-    host = os.environ["RENDER_EXTERNAL_HOSTNAME"]
-    port = int(os.environ.get("PORT", 10000))
+    print("Frost VPN Telegram bot is starting.")
 
-    print("Frost VPN запущен!")
-
-    app.run_webhook(
+    application.run_webhook(
         listen="0.0.0.0",
         port=port,
         url_path="telegram",
-        webhook_url=f"https://{host}/telegram"
+        webhook_url=webhook_url,
     )
 
 
