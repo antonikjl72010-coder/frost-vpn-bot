@@ -5,12 +5,13 @@ import hashlib
 import sqlite3
 import time
 from datetime import datetime, timezone
+from calendar import monthrange
 from urllib.parse import parse_qsl
 
 from flask import Flask, jsonify, request
 
-# FROST VPN API 4.0 - subscription metadata, backwards compatible
-VERSION = "4.1"
+# FROST VPN API 4.2 - monthly traffic quota reset
+VERSION = "4.2"
 
 app = Flask(__name__)
 
@@ -49,6 +50,8 @@ def init_db():
             con.execute("ALTER TABLE users ADD COLUMN quota_gb INTEGER NOT NULL DEFAULT 30")
         if "used_bytes" not in columns:
             con.execute("ALTER TABLE users ADD COLUMN used_bytes INTEGER NOT NULL DEFAULT 0")
+        if "last_reset_month" not in columns:
+            con.execute("ALTER TABLE users ADD COLUMN last_reset_month TEXT")
 
 
 def register_user(user_id):
@@ -64,12 +67,28 @@ def register_user(user_id):
 def get_subscription(user_id):
     with db_connect() as con:
         row = con.execute("""
-            SELECT active, plan, started_at, expires_at, quota_gb, used_bytes
+            SELECT active, plan, started_at, expires_at, quota_gb,
+                   used_bytes, last_reset_month
             FROM users WHERE user_id = ?
         """, (user_id,)).fetchone()
 
         if row is None:
             return None
+
+        # Reset the monthly quota on the 30th. In February, use its last day.
+        now = datetime.now(timezone.utc)
+        reset_day = min(30, monthrange(now.year, now.month)[1])
+        reset_month = now.strftime("%Y-%m")
+        used_bytes = row["used_bytes"]
+        last_reset_month = row["last_reset_month"]
+
+        if now.day >= reset_day and last_reset_month != reset_month:
+            con.execute("""
+                UPDATE users
+                SET used_bytes = 0, last_reset_month = ?
+                WHERE user_id = ?
+            """, (reset_month, user_id))
+            used_bytes = 0
 
         active = bool(row["active"])
         expires_at = row["expires_at"]
@@ -79,7 +98,7 @@ def get_subscription(user_id):
                 expiry = datetime.fromisoformat(expires_at)
                 if expiry.tzinfo is None:
                     expiry = expiry.replace(tzinfo=timezone.utc)
-                if datetime.now(timezone.utc) >= expiry.astimezone(timezone.utc):
+                if now >= expiry.astimezone(timezone.utc):
                     con.execute(
                         "UPDATE users SET active = 0 WHERE user_id = ?",
                         (user_id,)
@@ -96,8 +115,9 @@ def get_subscription(user_id):
             "expires_at": expires_at,
             "duration_years": 5,
             "quota_gb": row["quota_gb"],
-            "used_gb": round(row["used_bytes"] / (1024 ** 3), 3),
-            "remaining_gb": round(max(0, row["quota_gb"] - row["used_bytes"] / (1024 ** 3)), 3)
+            "used_gb": round(used_bytes / (1024 ** 3), 3),
+            "remaining_gb": round(max(0, row["quota_gb"] - used_bytes / (1024 ** 3)), 3),
+            "last_reset_month": reset_month if last_reset_month == reset_month or now.day >= reset_day else last_reset_month
         }
 
 
