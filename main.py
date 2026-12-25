@@ -34,7 +34,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "4.3"
+APP_VERSION = "5.0"
 
 
 @contextmanager
@@ -1263,6 +1263,54 @@ def create_api_app():
             "vpn_server": "not_connected",
         }), 200
 
+
+    # V5 support and presence. Presence means recent Mini App activity, not Telegram online status.
+    @api.route("/webapp/support", methods=["POST", "OPTIONS"])
+    def support_create():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        user = verify_telegram_init_data((request.get_json(silent=True) or {}).get("initData", ""))
+        if not user:
+            return jsonify(error="invalid_or_expired_init_data"), 401
+        body = request.get_json(silent=True) or {}
+        message = str(body.get("message", "")).strip()
+        if not 5 <= len(message) <= 1500:
+            return jsonify(error="message_length"), 400
+        destination = os.getenv("FROST_SUPPORT_CHAT_ID") or os.getenv("FROST_OWNER_ID")
+        if not destination or not BOT_TOKEN:
+            return jsonify(error="support_not_configured"), 503
+        now = datetime.now(timezone.utc).isoformat()
+        with db_connection() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, reply TEXT, replied_at TEXT)")
+            recent = c.execute("SELECT COUNT(*) FROM support_tickets WHERE user_id=? AND created_at>?", (user["id"], (datetime.now(timezone.utc)-timedelta(minutes=10)).isoformat())).fetchone()[0]
+            if recent >= 3:
+                return jsonify(error="rate_limited"), 429
+            ticket = c.execute("INSERT INTO support_tickets(user_id,message,created_at) VALUES(?,?,?)", (user["id"], message, now)).lastrowid
+        try:
+            payload = {"chat_id": destination, "text": f"🛟 ForestVPN · Заявка #{ticket}\nПользователь: {user['id']}\n\n{message}\n\nОтвет: /reply {ticket} текст ответа"}
+            req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
+            with urlopen(req, timeout=12) as response:
+                if not json.loads(response.read()).get("ok"):
+                    raise RuntimeError("delivery")
+        except Exception:
+            return jsonify(error="delivery_failed", ticket=ticket), 502
+        return jsonify(ok=True, ticket=ticket)
+
+    @api.route("/webapp/presence", methods=["POST", "OPTIONS"])
+    def presence():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        user = verify_telegram_init_data((request.get_json(silent=True) or {}).get("initData", ""))
+        if not user:
+            return jsonify(error="invalid_or_expired_init_data"), 401
+        now = datetime.now(timezone.utc)
+        with db_connection() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS app_presence (user_id INTEGER PRIMARY KEY, seen_at TEXT NOT NULL)")
+            c.execute("INSERT INTO app_presence VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET seen_at=excluded.seen_at", (user["id"], now.isoformat()))
+            c.execute("DELETE FROM app_presence WHERE seen_at < ?", ((now-timedelta(minutes=5)).isoformat(),))
+            count = c.execute("SELECT COUNT(*) FROM app_presence WHERE seen_at >= ?", ((now-timedelta(seconds=90)).isoformat(),)).fetchone()[0]
+        return jsonify(online=count)
+
     # Mini App role-based administration. All permissions are verified server-side
     # from Telegram-signed initData; browser-supplied role names are never trusted.
     def miniapp_actor():
@@ -1934,6 +1982,36 @@ def run_api():
     api.run(host="0.0.0.0", port=port, threaded=True, use_reloader=False)
 
 
+async def support_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user or not update.effective_chat or not update.message:
+        return
+    uid = update.effective_user.id
+    owner = os.getenv("FROST_OWNER_ID", "").strip()
+    with db_connection() as c:
+        allowed = (owner.isdigit() and uid == int(owner)) or bool(c.execute("SELECT 1 FROM app_admins WHERE user_id=?", (uid,)).fetchone())
+    if not allowed:
+        return
+    if len(context.args) < 2 or not context.args[0].isdigit():
+        await update.message.reply_text("Использование: /reply номер текст ответа")
+        return
+    ticket = int(context.args[0])
+    answer = " ".join(context.args[1:])[:1500]
+    with db_connection() as c:
+        exists = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='support_tickets'").fetchone()
+        row = c.execute("SELECT user_id FROM support_tickets WHERE id=?", (ticket,)).fetchone() if exists else None
+    if not row:
+        await update.message.reply_text("Заявка не найдена.")
+        return
+    try:
+        await context.bot.send_message(chat_id=row["user_id"], text=f"🛟 ForestVPN · Ответ поддержки #{ticket}\\n\\n{answer}".replace("\\n", "\n"))
+    except Exception:
+        await update.message.reply_text("Не удалось доставить ответ пользователю.")
+        return
+    with db_connection() as c:
+        c.execute("UPDATE support_tickets SET reply=?, replied_at=? WHERE id=?", (answer, datetime.now(timezone.utc).isoformat(), ticket))
+    await update.message.reply_text("Ответ отправлен.")
+
+
 def main():
     """Initialize storage and start the Telegram bot."""
     if not BOT_TOKEN:
@@ -1942,6 +2020,7 @@ def main():
     init_db()
 
     application = Application.builder().token(BOT_TOKEN).build()
+    application.add_handler(CommandHandler("reply", support_reply))
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:"))
     application.add_handler(CallbackQueryHandler(admin_invitation_callback, pattern=r"^admin_invite:"))
