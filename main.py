@@ -560,7 +560,7 @@ def create_api_app():
         response.headers["Access-Control-Allow-Origin"] = (
             "https://antonikjl72010-coder.github.io"
         )
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Telegram-Init-Data"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
         response.headers["Vary"] = "Origin"
         return response
@@ -974,7 +974,7 @@ def create_api_app():
     # from Telegram-signed initData; browser-supplied role names are never trusted.
     def miniapp_actor():
         payload = request.get_json(silent=True) or {}
-        init_data = payload.get("initData") or request.args.get("initData", "")
+        init_data = (payload.get("initData") or request.args.get("initData", "")\n                     or request.headers.get("X-Telegram-Init-Data", ""))
         user = verify_telegram_init_data(init_data)
         if user is None:
             return None, None
