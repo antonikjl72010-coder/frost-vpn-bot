@@ -175,6 +175,54 @@ def init_db():
             "ON notifications(user_id, id DESC)"
         )
 
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS app_admins (
+                user_id INTEGER PRIMARY KEY,
+                added_by INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS subscription_plans (
+                code TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                price_rub INTEGER NOT NULL DEFAULT 0,
+                duration_days INTEGER NOT NULL,
+                quota_gb INTEGER NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS promo_codes (
+                code TEXT PRIMARY KEY,
+                days INTEGER NOT NULL DEFAULT 0,
+                bonus_gb INTEGER NOT NULL DEFAULT 0,
+                max_uses INTEGER NOT NULL DEFAULT 1,
+                uses INTEGER NOT NULL DEFAULT 0,
+                expires_at TEXT,
+                active INTEGER NOT NULL DEFAULT 1,
+                created_by INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS promo_redemptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                redeemed_at TEXT NOT NULL,
+                UNIQUE(code, user_id)
+            )
+        """)
+        now = datetime.now(timezone.utc).isoformat()
+        connection.execute("""
+            INSERT OR IGNORE INTO subscription_plans
+                (code, title, price_rub, duration_days, quota_gb, active, updated_at)
+            VALUES ('frost_pro', 'Frost Pro', 249, 90, 100, 1, ?)
+        """, (now,))
+
+
 
 def main_menu_keyboard():
     """Build the main inline navigation menu."""
@@ -919,6 +967,254 @@ def create_api_app():
                 "traffic_reset_rule": "30-го числа каждого месяца",
             },
             "vpn_server": "not_connected",
+        }), 200
+
+
+    # Mini App role-based administration. All permissions are verified server-side
+    # from Telegram-signed initData; browser-supplied role names are never trusted.
+    def miniapp_actor():
+        payload = request.get_json(silent=True) or {}
+        init_data = payload.get("initData") or request.args.get("initData", "")
+        user = verify_telegram_init_data(init_data)
+        if user is None:
+            return None, None
+        owner_id = os.getenv("FROST_OWNER_ID", "").strip()
+        if owner_id.isdigit() and user["id"] == int(owner_id):
+            return user, "owner"
+        with db_connection() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM app_admins WHERE user_id = ?", (user["id"],)
+            ).fetchone()
+        return user, ("admin" if row else "user")
+
+    def require_role(minimum):
+        user, role = miniapp_actor()
+        levels = {"user": 0, "admin": 1, "owner": 2}
+        if user is None:
+            return None, (jsonify({"error": "invalid_or_expired_init_data"}), 401)
+        if levels.get(role, 0) < levels[minimum]:
+            return None, (jsonify({"error": "forbidden"}), 403)
+        return (user, role), None
+
+    @api.route("/webapp/admin/me", methods=["POST", "OPTIONS"])
+    def webapp_admin_me():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        user, role = miniapp_actor()
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+        return jsonify({"user_id": user["id"], "role": role}), 200
+
+    @api.route("/webapp/admin/admins", methods=["GET", "POST", "OPTIONS"])
+    def webapp_admins():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("owner")
+        if error:
+            return error
+        actor, _ = auth
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            try:
+                target_id = int(body.get("user_id", 0))
+            except (TypeError, ValueError):
+                return jsonify({"error": "invalid_user_id"}), 400
+            owner_id = int(os.getenv("FROST_OWNER_ID", "0") or 0)
+            if target_id <= 0 or target_id == owner_id:
+                return jsonify({"error": "invalid_admin_id"}), 400
+            now = datetime.now(timezone.utc).isoformat()
+            with db_connection() as connection:
+                connection.execute(
+                    "INSERT OR IGNORE INTO app_admins (user_id, added_by, created_at) VALUES (?, ?, ?)",
+                    (target_id, actor["id"], now),
+                )
+            return jsonify({"ok": True, "user_id": target_id}), 200
+        with db_connection() as connection:
+            rows = connection.execute(
+                "SELECT user_id, added_by, created_at FROM app_admins ORDER BY created_at DESC"
+            ).fetchall()
+        return jsonify({"admins": [dict(row) for row in rows]}), 200
+
+    @api.route("/webapp/admin/admins/<int:target_id>", methods=["DELETE", "OPTIONS"])
+    def webapp_remove_admin(target_id):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("owner")
+        if error:
+            return error
+        with db_connection() as connection:
+            connection.execute("DELETE FROM app_admins WHERE user_id = ?", (target_id,))
+        return jsonify({"ok": True}), 200
+
+    @api.route("/webapp/admin/plans", methods=["GET", "POST", "OPTIONS"])
+    def webapp_admin_plans():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        actor, role = auth
+        if request.method == "POST":
+            if role != "owner":
+                return jsonify({"error": "owner_only"}), 403
+            body = request.get_json(silent=True) or {}
+            code = str(body.get("code", "")).strip().lower()
+            title = str(body.get("title", "")).strip()
+            try:
+                price = int(body.get("price_rub", 0))
+                days = int(body.get("duration_days", 0))
+                quota = int(body.get("quota_gb", 0))
+            except (TypeError, ValueError):
+                return jsonify({"error": "invalid_plan_values"}), 400
+            if (not code or len(code) > 32 or not code.replace("_", "").isalnum()
+                or not title or len(title) > 60 or price < 0 or price > 1000000
+                or days < 1 or days > 3650 or quota < 1 or quota > 100000):
+                return jsonify({"error": "plan_values_out_of_range"}), 400
+            now = datetime.now(timezone.utc).isoformat()
+            with db_connection() as connection:
+                connection.execute("""
+                    INSERT INTO subscription_plans
+                        (code, title, price_rub, duration_days, quota_gb, active, updated_at)
+                    VALUES (?, ?, ?, ?, ?, 1, ?)
+                    ON CONFLICT(code) DO UPDATE SET title=excluded.title,
+                        price_rub=excluded.price_rub, duration_days=excluded.duration_days,
+                        quota_gb=excluded.quota_gb, active=1, updated_at=excluded.updated_at
+                """, (code, title, price, days, quota, now))
+            return jsonify({"ok": True}), 200
+        with db_connection() as connection:
+            rows = connection.execute(
+                "SELECT code, title, price_rub, duration_days, quota_gb, active FROM subscription_plans ORDER BY price_rub"
+            ).fetchall()
+        return jsonify({"plans": [dict(row) for row in rows]}), 200
+
+    @api.route("/webapp/admin/promos", methods=["GET", "POST", "OPTIONS"])
+    def webapp_admin_promos():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        actor, role = auth
+        if request.method == "POST":
+            if role != "owner":
+                return jsonify({"error": "owner_only"}), 403
+            body = request.get_json(silent=True) or {}
+            code = str(body.get("code", "")).strip().upper()
+            try:
+                days = int(body.get("days", 0))
+                bonus = int(body.get("bonus_gb", 0))
+                max_uses = int(body.get("max_uses", 1))
+            except (TypeError, ValueError):
+                return jsonify({"error": "invalid_promo_values"}), 400
+            expires_at = body.get("expires_at") or None
+            if (not code or len(code) > 40 or not code.replace("-", "").replace("_", "").isalnum()
+                or days < 0 or days > 3650 or bonus < 0 or bonus > 100000
+                or max_uses < 1 or max_uses > 100000 or (days == 0 and bonus == 0)):
+                return jsonify({"error": "promo_values_out_of_range"}), 400
+            now = datetime.now(timezone.utc).isoformat()
+            with db_connection() as connection:
+                try:
+                    connection.execute("""
+                        INSERT INTO promo_codes
+                            (code, days, bonus_gb, max_uses, uses, expires_at, active, created_by, created_at)
+                        VALUES (?, ?, ?, ?, 0, ?, 1, ?, ?)
+                    """, (code, days, bonus, max_uses, expires_at, actor["id"], now))
+                except sqlite3.IntegrityError:
+                    return jsonify({"error": "promo_code_exists"}), 409
+            return jsonify({"ok": True, "code": code}), 200
+        with db_connection() as connection:
+            rows = connection.execute("""
+                SELECT code, days, bonus_gb, max_uses, uses, expires_at, active, created_at
+                FROM promo_codes ORDER BY created_at DESC LIMIT 200
+            """).fetchall()
+        return jsonify({"promos": [dict(row) for row in rows]}), 200
+
+    @api.route("/webapp/admin/promos/<code>", methods=["DELETE", "OPTIONS"])
+    def webapp_disable_promo(code):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        _, role = auth
+        if role != "owner":
+            return jsonify({"error": "owner_only"}), 403
+        with db_connection() as connection:
+            connection.execute("UPDATE promo_codes SET active = 0 WHERE code = ?", (code.upper(),))
+        return jsonify({"ok": True}), 200
+
+    @api.route("/webapp/promos/redeem", methods=["POST", "OPTIONS"])
+    def webapp_redeem_promo():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        user = verify_telegram_init_data(body.get("initData", ""))
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+        code = str(body.get("code", "")).strip().upper()
+        if not code or len(code) > 40:
+            return jsonify({"error": "invalid_promo_code"}), 400
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+        with db_connection() as connection:
+            promo = connection.execute(
+                "SELECT * FROM promo_codes WHERE code = ?", (code,)
+            ).fetchone()
+            if promo is None or not promo["active"]:
+                return jsonify({"error": "promo_not_found_or_inactive"}), 404
+            if promo["expires_at"]:
+                try:
+                    expiry = datetime.fromisoformat(promo["expires_at"])
+                    if expiry.tzinfo is None:
+                        expiry = expiry.replace(tzinfo=timezone.utc)
+                    if expiry <= now:
+                        return jsonify({"error": "promo_expired"}), 410
+                except ValueError:
+                    return jsonify({"error": "promo_expiry_invalid"}), 409
+            if promo["uses"] >= promo["max_uses"]:
+                return jsonify({"error": "promo_limit_reached"}), 409
+            if connection.execute(
+                "SELECT 1 FROM promo_redemptions WHERE code = ? AND user_id = ?",
+                (code, user["id"]),
+            ).fetchone():
+                return jsonify({"error": "promo_already_redeemed"}), 409
+            row = connection.execute(
+                "SELECT active, expires_at, quota_gb FROM users WHERE user_id = ?",
+                (user["id"],),
+            ).fetchone()
+            expiry_base = now
+            if row and row["expires_at"]:
+                try:
+                    current = datetime.fromisoformat(row["expires_at"])
+                    if current.tzinfo is None:
+                        current = current.replace(tzinfo=timezone.utc)
+                    if current > expiry_base:
+                        expiry_base = current
+                except ValueError:
+                    return jsonify({"error": "subscription_expiry_invalid"}), 409
+            new_expiry = (expiry_base + timedelta(days=int(promo["days"]))).isoformat() if promo["days"] else (row["expires_at"] if row else None)
+            new_quota = int(row["quota_gb"] if row else 30) + int(promo["bonus_gb"])
+            if row:
+                connection.execute("""
+                    UPDATE users SET active = 1, plan = CASE WHEN ? > 0 THEN 'promo' ELSE plan END,
+                        expires_at = ?, quota_gb = ? WHERE user_id = ?
+                """, (int(promo["days"]), new_expiry, new_quota, user["id"]))
+            else:
+                connection.execute("""
+                    INSERT INTO users (user_id, active, plan, started_at, expires_at, quota_gb, used_bytes)
+                    VALUES (?, 1, 'promo', ?, ?, ?, 0)
+                """, (user["id"], now_text, new_expiry, new_quota))
+            connection.execute(
+                "INSERT INTO promo_redemptions (code, user_id, redeemed_at) VALUES (?, ?, ?)",
+                (code, user["id"], now_text),
+            )
+            connection.execute(
+                "UPDATE promo_codes SET uses = uses + 1 WHERE code = ?", (code,)
+            )
+        return jsonify({
+            "ok": True, "days_added": int(promo["days"]),
+            "bonus_gb_added": int(promo["bonus_gb"]),
+            "expires_at": new_expiry, "quota_gb": new_quota
         }), 200
 
     return api
