@@ -206,6 +206,11 @@ def init_db():
             connection.execute("ALTER TABLE admin_invitations ADD COLUMN target_user_id INTEGER")
         if "target_username" not in invitation_columns:
             connection.execute("ALTER TABLE admin_invitations ADD COLUMN target_username TEXT")
+        # Old global codes are no longer valid: all new invitations must target one Telegram account.
+        connection.execute(
+            "UPDATE admin_invitations SET revoked_at=? WHERE target_user_id IS NULL AND revoked_at IS NULL",
+            (datetime.now(timezone.utc).isoformat(),)
+        )
         connection.execute("""
             CREATE TABLE IF NOT EXISTS telegram_profiles (
                 user_id INTEGER PRIMARY KEY,
