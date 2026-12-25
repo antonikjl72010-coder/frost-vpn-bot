@@ -157,37 +157,60 @@ async def menu_callback(
 
     if section == "status":
         message = (
-            "📡 <b>СОСТОЯНИЕ FROST VPN</b>\n\n"
-            "🟢 Telegram-бот: работает\n"
-            "🟢 Mini App: опубликован\n"
-            "🔴 VPN-сервер: не подключён\n\n"
-            "<i>Реальное VPN-подключение и учёт трафика пока недоступны.</i>"
+            "📡 <b>FROST VPN / СОСТОЯНИЕ</b>\\n"
+            "━━━━━━━━━━━━━━━━━━━━\\n\\n"
+            "🟢 <b>Telegram-бот</b>\\n"
+            "<i>Обработчик команд доступен</i>\\n\\n"
+            "🟢 <b>Mini App</b>\\n"
+            "<i>Веб-приложение опубликовано</i>\\n\\n"
+            "🔴 <b>VPN-сервер</b>\\n"
+            "<i>Пока не подключён</i>\\n\\n"
+            "━━━━━━━━━━━━━━━━━━━━\\n"
+            "⚠️ <i>VPN-подключение и реальный учёт трафика "
+            "пока недоступны. Этот экран показывает состояние "
+            "компонентов проекта, а не активное VPN-соединение.</i>"
         )
     elif section == "subscription":
         message = (
-            "💎 <b>ПОДПИСКА</b>\n\n"
-            "Тариф: <b>Frost Free</b>\n"
-            "Стоимость: <b>0 €</b>\n"
-            "Лимит: <b>30 ГБ</b> (тестовое значение)\n\n"
-            "⚠️ Это тестовый режим. VPN-сервер не подключён."
+            "💎 <b>FROST VPN / ПОДПИСКА</b>\\n"
+            "━━━━━━━━━━━━━━━━━━━━\\n\\n"
+            "❄️ <b>Frost Free</b>\\n"
+            "<i>Тестовый тариф проекта</i>\\n\\n"
+            "Стоимость: <b>0 €</b>\\n"
+            "Лимит в интерфейсе: <b>30 ГБ</b>\\n"
+            "Статус: <b>тестовый режим</b>\\n\\n"
+            "━━━━━━━━━━━━━━━━━━━━\\n"
+            "⚠️ <i>Параметры тарифа демонстрационные. "
+            "VPN-сервер не подключён, поэтому услуга ещё "
+            "не предоставляет VPN-доступ.</i>"
         )
     elif section == "profile":
         user = query.from_user
         username = f"@{user.username}" if user.username else "не указан"
         message = (
-            "👤 <b>ТВОЙ ПРОФИЛЬ</b>\n\n"
-            f"Имя: <b>{escape(user.first_name)}</b>\n"
-            f"Username: <b>{escape(username)}</b>\n"
-            f"Telegram ID: <code>{user.id}</code>"
+            "👤 <b>FROST VPN / ПРОФИЛЬ</b>\\n"
+            "━━━━━━━━━━━━━━━━━━━━\\n\\n"
+            f"Привет, <b>{escape(user.first_name)}</b>!\\n\\n"
+            "🪪 <b>ТВОИ ДАННЫЕ</b>\\n"
+            f"Имя: <b>{escape(user.first_name)}</b>\\n"
+            f"Username: <b>{escape(username)}</b>\\n"
+            f"Telegram ID: <code>{user.id}</code>\\n\\n"
+            "━━━━━━━━━━━━━━━━━━━━\\n"
+            "<i>Данные профиля получены из Telegram.</i>"
         )
     else:
         message = (
-            "❔ <b>ЦЕНТР ПОМОЩИ</b>\n\n"
-            "/start — главное меню\n"
-            "/status — состояние сервисов\n"
-            "/subscribe — создать тестовую запись\n"
-            "/my_subscription — посмотреть тестовую запись\n"
-            "/cancel_subscription — отключить тестовую запись"
+            "🧊 <b>FROST VPN / ЦЕНТР ПОМОЩИ</b>\\n"
+            "━━━━━━━━━━━━━━━━━━━━\\n\\n"
+            "Нужна помощь? Вот основные команды:\\n\\n"
+            "🏠 /start — главное меню\\n"
+            "📡 /status — состояние сервисов\\n"
+            "💎 /subscribe — создать тестовую запись\\n"
+            "🪪 /my_subscription — посмотреть запись\\n"
+            "⛔ /cancel_subscription — отключить запись\\n"
+            "❔ /help — список команд\\n\\n"
+            "━━━━━━━━━━━━━━━━━━━━\\n"
+            "<i>Если возникла проблема, напиши администрации проекта.</i>"
         )
 
     await query.edit_message_text(
@@ -195,7 +218,6 @@ async def menu_callback(
         parse_mode=ParseMode.HTML,
         reply_markup=main_menu_keyboard(),
     )
-
 
 async def status(
     update: Update,
