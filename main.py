@@ -189,6 +189,18 @@ def init_db():
             )
         """)
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS admin_invitations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code_hash TEXT NOT NULL UNIQUE,
+                created_by INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                used_by INTEGER,
+                used_at TEXT,
+                revoked_at TEXT
+            )
+        """)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS subscription_plans (
                 code TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
@@ -1032,6 +1044,99 @@ def create_api_app():
             return jsonify({"error": "invalid_or_expired_init_data"}), 401
         return jsonify({"user_id": user["id"], "role": role}), 200
 
+
+
+    @api.route("/webapp/admin/invitations", methods=["GET", "POST", "OPTIONS"])
+    def webapp_admin_invitations():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("owner")
+        if error:
+            return error
+        actor, _ = auth
+        if request.method == "POST":
+            alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            code = "FROST_ADMIN-" + "".join(secrets.choice(alphabet) for _ in range(16))
+            now = datetime.now(timezone.utc)
+            created_at = now.isoformat()
+            expires_at = (now + timedelta(days=7)).isoformat()
+            code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+            with db_connection() as connection:
+                connection.execute("""
+                    INSERT INTO admin_invitations (code_hash, created_by, created_at, expires_at)
+                    VALUES (?, ?, ?, ?)
+                """, (code_hash, actor["id"], created_at, expires_at))
+            return jsonify({"ok": True, "code": code, "expires_at": expires_at}), 201
+        with db_connection() as connection:
+            rows = connection.execute("""
+                SELECT id, created_by, created_at, expires_at, used_by, used_at, revoked_at
+                FROM admin_invitations ORDER BY id DESC LIMIT 100
+            """).fetchall()
+        return jsonify({"invitations": [dict(row) for row in rows]}), 200
+
+    @api.route("/webapp/admin/invitations/<int:invitation_id>", methods=["DELETE", "OPTIONS"])
+    def webapp_revoke_admin_invitation(invitation_id):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("owner")
+        if error:
+            return error
+        now = datetime.now(timezone.utc).isoformat()
+        with db_connection() as connection:
+            cursor = connection.execute("""
+                UPDATE admin_invitations SET revoked_at = ?
+                WHERE id = ? AND used_by IS NULL AND revoked_at IS NULL
+            """, (now, invitation_id))
+        if cursor.rowcount == 0:
+            return jsonify({"error": "invitation_not_active"}), 409
+        return jsonify({"ok": True}), 200
+
+    @api.route("/webapp/admin/invitations/redeem", methods=["POST", "OPTIONS"])
+    def webapp_redeem_admin_invitation():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        init_data = body.get("initData") or request.headers.get("X-Telegram-Init-Data", "")
+        user = verify_telegram_init_data(init_data)
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+        code = str(body.get("code", "")).strip().upper()
+        if len(code) != 28 or not code.startswith("FROST_ADMIN-"):
+            return jsonify({"error": "invalid_invitation_code"}), 400
+        owner_id = os.getenv("FROST_OWNER_ID", "").strip()
+        if owner_id.isdigit() and user["id"] == int(owner_id):
+            return jsonify({"error": "owner_already_has_access"}), 409
+        code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+        with db_connection() as connection:
+            if connection.execute("SELECT 1 FROM app_admins WHERE user_id = ?", (user["id"],)).fetchone():
+                return jsonify({"error": "already_admin"}), 409
+            invite = connection.execute("""
+                SELECT id, created_by, expires_at, used_by, revoked_at
+                FROM admin_invitations WHERE code_hash = ?
+            """, (code_hash,)).fetchone()
+            if invite is None:
+                return jsonify({"error": "invalid_invitation_code"}), 404
+            expiry = datetime.fromisoformat(invite["expires_at"])
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            if invite["used_by"] is not None:
+                return jsonify({"error": "invitation_already_used"}), 409
+            if invite["revoked_at"] is not None:
+                return jsonify({"error": "invitation_revoked"}), 409
+            if expiry <= now:
+                return jsonify({"error": "invitation_expired"}), 410
+            updated = connection.execute("""
+                UPDATE admin_invitations SET used_by = ?, used_at = ?
+                WHERE id = ? AND used_by IS NULL AND revoked_at IS NULL
+            """, (user["id"], now_text, invite["id"]))
+            if updated.rowcount != 1:
+                return jsonify({"error": "invitation_already_used"}), 409
+            connection.execute("""
+                INSERT INTO app_admins (user_id, added_by, created_at) VALUES (?, ?, ?)
+            """, (user["id"], invite["created_by"], now_text))
+        return jsonify({"ok": True, "role": "admin"}), 200
 
     @api.route("/webapp/admin/summary", methods=["POST", "OPTIONS"])
     def webapp_admin_summary():
