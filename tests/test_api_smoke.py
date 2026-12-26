@@ -1,5 +1,7 @@
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import main
@@ -8,9 +10,28 @@ import main
 class FrostVPNApiSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.temp_dir = tempfile.TemporaryDirectory()
+        cls.db_path_patch = patch.object(main, "DB_PATH", str(Path(cls.temp_dir.name) / "frostvpn-test.db"))
+        cls.db_path_patch.start()
+        main.init_db()
+        with main.db_connection() as connection:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS community_users (
+                    user_id INTEGER PRIMARY KEY,
+                    referrer INTEGER,
+                    points INTEGER NOT NULL DEFAULT 0,
+                    last_daily TEXT,
+                    joined TEXT NOT NULL
+                )
+            """)
         cls.app = main.create_api_app()
         cls.app.config.update(TESTING=True)
         cls.client = cls.app.test_client()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db_path_patch.stop()
+        cls.temp_dir.cleanup()
 
     def test_health_endpoint(self):
         response = self.client.get("/health")
