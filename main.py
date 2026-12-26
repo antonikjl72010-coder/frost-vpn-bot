@@ -25,6 +25,7 @@ from telegram.constants import ParseMode
 from telegram import ChatPermissions
 from telegram.ext import MessageHandler, filters
 from flask import Flask, jsonify, request
+from changelog import get_changelog
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -37,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "6.0"
+APP_VERSION = "6.1"
 
 
 @contextmanager
@@ -321,6 +322,7 @@ def main_menu_keyboard():
         [InlineKeyboardButton("📡 Статус сервиса", callback_data="menu:status"),
          InlineKeyboardButton("💬 Поддержка", callback_data="menu:help")],
         [InlineKeyboardButton("🎁 Розыгрыши", callback_data="give:home")],
+        [InlineKeyboardButton("🆕 Что нового", callback_data="menu:changelog")],
         [InlineKeyboardButton("📖 Команды", callback_data="menu:commands"),
          InlineKeyboardButton("ℹ️ О проекте", callback_data="menu:about")],
     ])
@@ -355,7 +357,7 @@ async def start(
         community_referral(update.effective_user.id, context.args)
     first_name = escape(update.effective_user.first_name if update.effective_user else "друг")
     welcome = (
-        "❄️ <b>FROSTVPN</b> · <code>V6.0</code>\n"
+        "❄️ <b>FROSTVPN</b> · <code>V6.1</code>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"👋 Привет, <b>{first_name}</b>! Добро пожаловать в FrostVPN.\n\n"
         "Это главный экран нашего Telegram-бота. Здесь можно изучить тарифы, "
@@ -387,7 +389,7 @@ async def menu_callback(
 
     if section == "home":
         message = (
-            "❄️ <b>FROSTVPN · V6.0</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            "❄️ <b>FROSTVPN · V6.1</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
             f"Привет, <b>{escape(query.from_user.first_name)}</b>!\n"
             "Выбери раздел ниже.\n\n"
             "🧪 <i>Демо-режим: VPN-сервер не подключён, реальные платежи отключены.</i>"
@@ -402,6 +404,19 @@ async def menu_callback(
             "Конструктор находится в Mini App.\n"
             "🧪 <i>Расчёт демонстрационный, без списания денег и VPN-доступа.</i>"
         )
+    elif section == "changelog":
+        entries = get_changelog(limit=5)
+        lines = []
+        for entry in entries:
+            lines.append(f"🆕 <b>{escape(entry['title'])}</b> · <code>{escape(entry['date'])}</code>")
+            lines.extend(f"• {escape(item)}" for item in entry["items"])
+            lines.append("")
+        message = (
+            "🆕 <b>ЧТО НОВОГО В FROSTVPN</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            + ("\n".join(lines).strip() if lines else "Пока нет опубликованных обновлений.")
+            + "\n\nИстория обновлений будет пополняться вместе с новыми релизами."
+        )
     elif section == "commands":
         message = (
             "📖 <b>КОМАНДЫ БОТА</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
@@ -413,7 +428,7 @@ async def menu_callback(
     elif section == "about":
         message = (
             "ℹ️ <b>О FROSTVPN</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "FrostVPN V6.0 — проект с Telegram-ботом и Mini App.\n\n"
+            "FrostVPN V6.1 — проект с Telegram-ботом и Mini App.\n\n"
             "Каталог тарифов, конструктор, профиль и поддержка доступны в интерфейсе.\n\n"
             "🧪 Сейчас проект работает в демонстрационном режиме. "
             "VPN-сервер не подключён, реальные платежи отключены."
@@ -469,17 +484,6 @@ async def menu_callback(
     elif section == "profile":
         await community_profile(update, context)
         return
-        user = query.from_user
-        username = f"@{user.username}" if user.username else "не указан"
-        message = (
-            "👤 <b>ТВОЙ ПРОФИЛЬ FROSTVPN</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"Привет, <b>{escape(user.first_name)}</b>!\n\n"
-            f"Имя: <b>{escape(user.first_name)}</b>\n"
-            f"Username: <b>{escape(username)}</b>\n"
-            f"Telegram ID: <code>{user.id}</code>\n\n"
-            "Данные профиля получены непосредственно из Telegram."
-        )
     else:
         message = (
             "🧊 <b>ЦЕНТР ПОМОЩИ FROSTVPN</b>\n"
@@ -796,6 +800,16 @@ def create_api_app():
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
         response.headers["Vary"] = "Origin"
         return response
+
+    @api.route("/changelog", methods=["GET", "OPTIONS"])
+    def public_changelog():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        return jsonify({
+            "status": "ok",
+            "version": APP_VERSION,
+            "entries": get_changelog(),
+        }), 200
 
     @api.route("/health", methods=["GET", "OPTIONS"])
     def health():
