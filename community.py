@@ -18,6 +18,9 @@ def register(app, db, owner_id):
           code TEXT PRIMARY KEY, points INTEGER NOT NULL, remaining INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS community_redemptions (
           code TEXT NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(code,user_id));
+        CREATE TABLE IF NOT EXISTS community_task_claims (
+          user_id INTEGER NOT NULL, task_key TEXT NOT NULL, points INTEGER NOT NULL,
+          claimed_at TEXT NOT NULL, PRIMARY KEY(user_id, task_key));
         """)
     def admin(uid):
         if owner_id and str(uid)==str(owner_id): return True
@@ -72,6 +75,11 @@ def register(app, db, owner_id):
             with db() as c:
                 cur=c.execute("UPDATE community_users SET points=points+5,last_daily=? WHERE user_id=? AND (last_daily IS NULL OR last_daily<>?)",(day,uid,day))
                 ok=cur.rowcount
+                if ok:
+                    c.execute(
+                        "INSERT OR IGNORE INTO community_task_claims(user_id,task_key,points,claimed_at) VALUES(?,?,?,?)",
+                        (uid, f"daily:{day}", 5, now().isoformat()),
+                    )
             await q.message.reply_text("🎁 +5 демо-баллов!" if ok else "Сегодня бонус уже получен. Следующий — после 00:00 UTC.")
         elif q.data=="community:promo":
             await q.message.reply_text("Введи промокод командой /promo КОД")
