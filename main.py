@@ -690,6 +690,91 @@ def create_api_app():
     """Create the HTTP API used by the FrostVPN Mini App."""
     api = Flask(__name__)
 
+    # Server availability monitor. Only administrator-configured HTTPS health
+    # URLs are checked; this does not create VPN tunnels or bypass network rules.
+    server_regions = [
+        {"id": "nl", "name": "Нидерланды", "flag": "🇳🇱", "region": "Европа", "kind": "primary"},
+        {"id": "de", "name": "Германия", "flag": "🇩🇪", "region": "Европа", "kind": "primary"},
+        {"id": "fi", "name": "Финляндия", "flag": "🇫🇮", "region": "Северная Европа", "kind": "primary"},
+        {"id": "us", "name": "США", "flag": "🇺🇸", "region": "Северная Америка", "kind": "primary"},
+        {"id": "pl", "name": "Польша", "flag": "🇵🇱", "region": "Центральная Европа", "kind": "backup"},
+        {"id": "se", "name": "Швеция", "flag": "🇸🇪", "region": "Северная Европа", "kind": "backup"},
+        {"id": "fr", "name": "Франция", "flag": "🇫🇷", "region": "Западная Европа", "kind": "backup"},
+        {"id": "ch", "name": "Швейцария", "flag": "🇨🇭", "region": "Центральная Европа", "kind": "backup"},
+        {"id": "gb", "name": "Великобритания", "flag": "🇬🇧", "region": "Западная Европа", "kind": "backup"},
+        {"id": "ca", "name": "Канада", "flag": "🇨🇦", "region": "Северная Америка", "kind": "backup"},
+        {"id": "jp", "name": "Япония", "flag": "🇯🇵", "region": "Восточная Азия", "kind": "backup"},
+        {"id": "sg", "name": "Сингапур", "flag": "🇸🇬", "region": "Юго-Восточная Азия", "kind": "backup"},
+    ]
+    server_status_cache = {"checked_at": 0, "data": None}
+
+    def get_server_statuses():
+        now = time.monotonic()
+        cached = server_status_cache["data"]
+        if cached is not None and now - server_status_cache["checked_at"] < 20:
+            return cached
+
+        try:
+            configured = json.loads(os.getenv("FROSTVPN_NODES_JSON", "{}"))
+            if not isinstance(configured, dict):
+                configured = {}
+        except (TypeError, ValueError):
+            api.logger.warning("FROSTVPN_NODES_JSON is not valid JSON")
+            configured = {}
+
+        results = []
+        for region in server_regions:
+            node = configured.get(region["id"])
+            health_url = node.get("health_url") if isinstance(node, dict) else None
+            status = "not_configured"
+            latency_ms = None
+
+            if isinstance(health_url, str) and health_url.startswith("https://"):
+                started = time.monotonic()
+                try:
+                    req = URLRequest(
+                        health_url,
+                        headers={"User-Agent": "FrostVPN-Monitor/1.0"},
+                    )
+                    with urlopen(req, timeout=3) as response:
+                        payload = json.loads(response.read(4096).decode("utf-8"))
+                        if (
+                            response.status == 200
+                            and isinstance(payload, dict)
+                            and payload.get("status") in ("ok", "online")
+                        ):
+                            status = "online"
+                        else:
+                            status = "offline"
+                    latency_ms = round((time.monotonic() - started) * 1000)
+                except (HTTPError, TimeoutError, ValueError, OSError):
+                    status = "offline"
+
+            results.append({
+                **region,
+                "status": status,
+                "latency_ms": latency_ms,
+            })
+
+        online = [item for item in results if item["status"] == "online"]
+        data = {
+            "status": "ok",
+            "vpn_tunnel_connected": False,
+            "automatic_failover": "not_available",
+            "recommended_server": online[0]["id"] if online else None,
+            "servers": results,
+            "checked_at": int(time.time()),
+        }
+        server_status_cache["checked_at"] = now
+        server_status_cache["data"] = data
+        return data
+
+    @api.route("/servers/status", methods=["GET", "OPTIONS"])
+    def servers_status():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        return jsonify(get_server_statuses())
+
     @api.after_request
     def add_cors_headers(response):
         response.headers["Access-Control-Allow-Origin"] = (
