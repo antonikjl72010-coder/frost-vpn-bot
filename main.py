@@ -1750,7 +1750,7 @@ def create_api_app():
             ensure_support_message_schema(c)
             c.execute(
                 "INSERT INTO support_ticket_messages(ticket_id,sender_type,sender_id,message,created_at) VALUES(?,'admin',?,?,?)",
-                (ticket, auth["id"] if isinstance(auth, dict) and auth.get("id") else None, answer, now),
+                (ticket, auth[0]["id"] if isinstance(auth, tuple) and isinstance(auth[0], dict) else None, answer, now),
             )
             c.execute("UPDATE support_tickets SET reply=?, replied_at=?, status='waiting_user' WHERE id=?", (answer, now, ticket))
         return jsonify(ok=True, status="waiting_user")
