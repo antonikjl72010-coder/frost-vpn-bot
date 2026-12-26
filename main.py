@@ -1940,7 +1940,7 @@ def create_api_app():
 
         payload = {
             "chat_id": destination,
-            "text": "📢 FrostVPN · Новости администрации\\n\\n" + message,
+            "text": "📢 FrostVPN · Новости администрации\n\n" + message,
             "disable_web_page_preview": True,
         }
         try:
