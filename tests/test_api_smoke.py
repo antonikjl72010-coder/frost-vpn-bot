@@ -114,6 +114,58 @@ class FrostVPNApiSmokeTests(unittest.TestCase):
         self.assertTrue(user["expires_at"])
 
 
+
+    def test_community_endpoint_rejects_missing_init_data(self):
+        response = self.client.post("/webapp/community", json={"action": "list"})
+        self.assertEqual(response.status_code, 401)
+
+    def test_community_endpoint_lists_demo_tasks(self):
+        with patch.object(main, "verify_telegram_init_data", return_value={"id": 70001}):
+            response = self.client.post(
+                "/webapp/community",
+                json={"initData": "test-signed-data", "action": "list"},
+            )
+        payload = response.get_json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["points"], 0)
+        self.assertEqual(payload["level"], "Снежинка")
+        self.assertEqual({task["key"] for task in payload["tasks"]}, {"welcome", "daily"})
+        self.assertTrue(all(task["claimable"] for task in payload["tasks"]))
+        self.assertIn("не являются деньгами", payload["points_notice"])
+
+    def test_community_welcome_reward_can_only_be_claimed_once(self):
+        with patch.object(main, "verify_telegram_init_data", return_value={"id": 70002}):
+            first = self.client.post(
+                "/webapp/community",
+                json={"initData": "test-signed-data", "action": "claim", "task": "welcome"},
+            )
+            second = self.client.post(
+                "/webapp/community",
+                json={"initData": "test-signed-data", "action": "claim", "task": "welcome"},
+            )
+            listing = self.client.post(
+                "/webapp/community",
+                json={"initData": "test-signed-data", "action": "list"},
+            )
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 409)
+        self.assertEqual(second.get_json()["error"], "already_claimed")
+        self.assertEqual(listing.get_json()["points"], 10)
+        self.assertTrue(next(t for t in listing.get_json()["tasks"] if t["key"] == "welcome")["claimed"])
+
+    def test_community_daily_reward_is_once_per_day(self):
+        with patch.object(main, "verify_telegram_init_data", return_value={"id": 70003}):
+            first = self.client.post(
+                "/webapp/community",
+                json={"initData": "test-signed-data", "action": "claim", "task": "daily"},
+            )
+            second = self.client.post(
+                "/webapp/community",
+                json={"initData": "test-signed-data", "action": "claim", "task": "daily"},
+            )
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 409)
+
     def test_admin_news_route_is_registered_and_protected(self):
         self.assertIn("/webapp/admin/news", {
             rule.rule for rule in self.app.url_map.iter_rules()
