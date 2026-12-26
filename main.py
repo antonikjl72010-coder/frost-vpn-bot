@@ -307,17 +307,24 @@ def init_db():
 
 
 def main_menu_keyboard():
-    """Build the refreshed FrostVPN inline navigation menu."""
+    """Navigation for the Telegram bot, separate from the Mini App."""
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("❄️ Открыть FrostVPN", web_app=WebAppInfo(url=APP_URL))],
-        [
-            InlineKeyboardButton("💎 Тарифы", callback_data="menu:subscription"),
-            InlineKeyboardButton("📡 Состояние", callback_data="menu:status"),
-        ],
-        [
-            InlineKeyboardButton("👤 Профиль", callback_data="menu:profile"),
-            InlineKeyboardButton("🧊 Центр помощи", callback_data="menu:help"),
-        ],
+        [InlineKeyboardButton("💎 Тарифы", callback_data="menu:subscription"),
+         InlineKeyboardButton("🧩 Frost Custom", callback_data="menu:custom")],
+        [InlineKeyboardButton("👤 Профиль", callback_data="menu:profile"),
+         InlineKeyboardButton("🪪 Моя подписка", callback_data="menu:my")],
+        [InlineKeyboardButton("📡 Статус сервиса", callback_data="menu:status"),
+         InlineKeyboardButton("💬 Поддержка", callback_data="menu:help")],
+        [InlineKeyboardButton("📖 Команды", callback_data="menu:commands"),
+         InlineKeyboardButton("ℹ️ О проекте", callback_data="menu:about")],
+    ])
+
+
+def back_menu_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🏠 Главное меню", callback_data="menu:home")],
+        [InlineKeyboardButton("❄️ Открыть FrostVPN", web_app=WebAppInfo(url=APP_URL))],
     ])
 
 
@@ -341,18 +348,17 @@ async def start(
             """, (profile.id, profile.username, profile.first_name, profile.last_name, datetime.now(timezone.utc).isoformat()))
     first_name = escape(update.effective_user.first_name if update.effective_user else "друг")
     welcome = (
-        "❄️ <b>FROSTVPN</b>  <code>V6.0</code>\n"
+        "❄️ <b>FROSTVPN</b> · <code>V6.0</code>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"Привет, <b>{first_name}</b>!\n\n"
-        "Твой кабинет FrostVPN: тарифы, профиль, "
-        "история тестовых платежей и центр поддержки.\n\n"
-        "💎 9 готовых тарифов — от Mini до Max\n"
-        "🧩 Конструктор Frost Custom\n"
-        "👤 Данные и статус аккаунта\n"
-        "💬 Поддержка находится внутри приложения\n\n"
+        f"👋 Привет, <b>{first_name}</b>! Добро пожаловать в FrostVPN.\n\n"
+        "Это главный экран нашего Telegram-бота. Здесь можно изучить тарифы, "
+        "проверить профиль и состояние проекта.\n\n"
+        "💎 9 тарифов на выбор\n"
+        "🧩 Frost Custom — свой объём и срок\n"
+        "💬 Центр поддержки в приложении\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "⚠️ <i>Сейчас действует демонстрационный режим: "
-        "реальные платежи и VPN-подключение недоступны.</i>"
+        "🧪 <i>Демо-режим: реальные платежи и VPN-подключение пока недоступны.</i>\n\n"
+        "Выбери нужный раздел ниже 👇"
     )
     await update.message.reply_text(
         welcome,
@@ -372,7 +378,49 @@ async def menu_callback(
     await query.answer()
     section = query.data.partition(":")[2]
 
-    if section == "status":
+    if section == "home":
+        message = (
+            "❄️ <b>FROSTVPN · V6.0</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"Привет, <b>{escape(query.from_user.first_name)}</b>!\n"
+            "Выбери раздел ниже.\n\n"
+            "🧪 <i>Демо-режим: VPN-сервер не подключён, реальные платежи отключены.</i>"
+        )
+    elif section == "custom":
+        message = (
+            "🧩 <b>FROST CUSTOM</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            "Настрой тестовый тариф под свои задачи.\n\n"
+            "📦 Объём: 5–1000 ГБ\n📅 Срок: 7–365 дней\n"
+            "🧮 Формула: 0,10 ₽ × ГБ × дни\n"
+            "Пример: 50 ГБ × 30 дней = 150 ₽.\n\n"
+            "Конструктор находится в Mini App.\n"
+            "🧪 <i>Расчёт демонстрационный, без списания денег и VPN-доступа.</i>"
+        )
+    elif section == "commands":
+        message = (
+            "📖 <b>КОМАНДЫ БОТА</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            "/start — главное меню\n/subscribe — тарифы\n"
+            "/status — состояние сервиса\n/my_subscription — тестовая запись\n"
+            "/cancel_subscription — отключить тестовую запись\n/help — помощь\n\n"
+            "В группах также доступны команды модерации по правам."
+        )
+    elif section == "about":
+        message = (
+            "ℹ️ <b>О FROSTVPN</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            "FrostVPN V6.0 — проект с Telegram-ботом и Mini App.\n\n"
+            "Каталог тарифов, конструктор, профиль и поддержка доступны в интерфейсе.\n\n"
+            "🧪 Сейчас проект работает в демонстрационном режиме. "
+            "VPN-сервер не подключён, реальные платежи отключены."
+        )
+    elif section == "my":
+        with db_connection() as connection:
+            row = connection.execute("SELECT active FROM users WHERE user_id = ?", (query.from_user.id,)).fetchone()
+        message = (
+            "🪪 <b>МОЯ ТЕСТОВАЯ ЗАПИСЬ</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            + ("Запись отмечена активной в базе." if row and row["active"] else "Активной тестовой записи нет.")
+            + "\n\n<i>Это не означает наличие VPN-доступа. Сервер не подключён.</i>"
+        )
+    elif section == "status":
+
         message = (
             "📡 <b>FROSTVPN / СОСТОЯНИЕ СЕРВИСА</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
@@ -441,7 +489,7 @@ async def menu_callback(
     await query.edit_message_text(
         message,
         parse_mode=ParseMode.HTML,
-        reply_markup=main_menu_keyboard(),
+        reply_markup=main_menu_keyboard() if section == "home" else back_menu_keyboard(),
     )
 
 async def status(
