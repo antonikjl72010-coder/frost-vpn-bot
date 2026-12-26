@@ -1144,6 +1144,66 @@ def create_api_app():
     """Create the HTTP API used by the FrostVPN Mini App."""
     api = Flask(__name__)
 
+    @api.route("/internal/server/clients", methods=["POST", "OPTIONS"])
+    def server_clients_sync():
+        """Return desired managed VLESS clients to an authenticated node agent."""
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        code = body.get("code")
+        token = request.headers.get("X-Frost-Node-Token", "")
+        if not isinstance(code, str) or not code or not isinstance(token, str) or not token:
+            return jsonify({"error": "missing_node_credentials"}), 401
+        from xray_adapter import ensure_vpn_credentials_schema, get_or_create_client_uuid
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+        with db_connection() as connection:
+            node = connection.execute(
+                "SELECT id, heartbeat_token_hash, status, enabled FROM server_nodes WHERE code=?",
+                (code,),
+            ).fetchone()
+            if not node or not node["heartbeat_token_hash"]:
+                return jsonify({"error": "node_not_enrolled"}), 401
+            supplied_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(supplied_hash, node["heartbeat_token_hash"]):
+                return jsonify({"error": "invalid_node_credentials"}), 401
+
+            ensure_vpn_credentials_schema(connection)
+            if node["status"] == "maintenance" or not node["enabled"]:
+                rows = []
+            else:
+                rows = connection.execute("""
+                    SELECT user_id FROM users
+                    WHERE active=1 AND expires_at IS NOT NULL AND expires_at != ''
+                """).fetchall()
+            clients = []
+            for row in rows:
+                account = connection.execute(
+                    "SELECT expires_at FROM users WHERE user_id=?", (row["user_id"],)
+                ).fetchone()
+                try:
+                    expiry = datetime.fromisoformat(account["expires_at"].replace("Z", "+00:00"))
+                    if expiry.tzinfo is None:
+                        expiry = expiry.replace(tzinfo=timezone.utc)
+                    expiry = expiry.astimezone(timezone.utc)
+                except (TypeError, ValueError, AttributeError):
+                    continue
+                if expiry <= now:
+                    connection.execute("UPDATE users SET active=0 WHERE user_id=?", (row["user_id"],))
+                    continue
+                client_uuid = get_or_create_client_uuid(connection, row["user_id"], now)
+                clients.append({
+                    "id": client_uuid,
+                    "email": "frostvpn-user-" + str(row["user_id"]),
+                    "flow": "xtls-rprx-vision",
+                })
+        return jsonify({
+            "ok": True,
+            "code": code,
+            "generated_at": now_text,
+            "clients": clients,
+        }), 200
+
     @api.route("/internal/server/heartbeat", methods=["POST", "OPTIONS"])
     def server_heartbeat():
         if request.method == "OPTIONS":
