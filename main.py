@@ -1,7 +1,6 @@
 """Telegram bot entry point for FrostVPN."""
 
 import os
-import base64
 import asyncio
 import hashlib
 import hmac
@@ -1156,6 +1155,9 @@ def create_api_app():
     """Create the HTTP API used by the FrostVPN Mini App."""
     api = Flask(__name__)
 
+    from subscription_api import register_subscription_routes
+    register_subscription_routes(api, db_connection, verify_telegram_init_data)
+
     @api.route("/internal/server/clients", methods=["POST", "OPTIONS"])
     def server_clients_sync():
         """Return desired managed VLESS clients to an authenticated node agent."""
@@ -1425,96 +1427,6 @@ def create_api_app():
                 "updated_at": row["updated_at"],
             },
         }), 200
-
-
-    @api.route("/webapp/vpn/subscription-link", methods=["POST", "OPTIONS"])
-    def webapp_subscription_link():
-        """Create a fresh, revocable personal subscription URL for the signed-in user."""
-        if request.method == "OPTIONS":
-            return ("", 204)
-        body = request.get_json(silent=True) or {}
-        user = verify_telegram_init_data(body.get("initData", ""))
-        if user is None:
-            return jsonify({"error": "invalid_or_expired_init_data"}), 401
-
-        now = datetime.now(timezone.utc)
-        with db_connection() as connection:
-            account = connection.execute(
-                "SELECT active, expires_at FROM users WHERE user_id=?",
-                (user["id"],),
-            ).fetchone()
-            if not account or not account["active"]:
-                return jsonify({"error": "subscription_inactive"}), 403
-            try:
-                expiry = datetime.fromisoformat((account["expires_at"] or "").replace("Z", "+00:00"))
-                if expiry.tzinfo is None:
-                    expiry = expiry.replace(tzinfo=timezone.utc)
-                if expiry <= now:
-                    connection.execute("UPDATE users SET active=0 WHERE user_id=?", (user["id"],))
-                    return jsonify({"error": "subscription_expired"}), 403
-            except (TypeError, ValueError):
-                return jsonify({"error": "subscription_expiry_invalid"}), 409
-
-            from subscription_tokens import rotate_subscription_token
-            token = rotate_subscription_token(connection, user["id"], now)
-
-        base_url = os.getenv("PUBLIC_BASE_URL", request.host_url).rstrip("/")
-        return jsonify({
-            "ok": True,
-            "subscription_url": f"{base_url}/sub/{token}",
-            "rotated": True,
-            "message": "Ссылка создана. Предыдущая ссылка подписки больше не действует.",
-        }), 200
-
-    @api.route("/sub/<token>", methods=["GET"])
-    def public_subscription(token):
-        """Return the active user's client subscription in Base64 URI-list format."""
-        from subscription_tokens import find_user_by_subscription_token
-        from xray_adapter import issue_user_vless_uri, VlessProvisioningError
-
-        now = datetime.now(timezone.utc)
-        with db_connection() as connection:
-            account = find_user_by_subscription_token(connection, token)
-            if not account:
-                return jsonify({"error": "subscription_link_invalid_or_revoked"}), 404
-            if not account["active"]:
-                return jsonify({"error": "subscription_inactive"}), 403
-            try:
-                expiry = datetime.fromisoformat((account["expires_at"] or "").replace("Z", "+00:00"))
-                if expiry.tzinfo is None:
-                    expiry = expiry.replace(tzinfo=timezone.utc)
-                if expiry <= now:
-                    connection.execute("UPDATE users SET active=0 WHERE user_id=?", (account["user_id"],))
-                    return jsonify({"error": "subscription_expired"}), 403
-            except (TypeError, ValueError):
-                return jsonify({"error": "subscription_expiry_invalid"}), 409
-
-            nodes = connection.execute("""
-                SELECT code, host, port, reality_public_key AS public_key,
-                       reality_sni AS sni, reality_short_id AS short_id,
-                       status, enabled
-                FROM server_nodes
-                WHERE enabled=1 AND status='online'
-                  AND host != '' AND port IS NOT NULL
-                  AND reality_public_key != '' AND reality_sni != '' AND reality_short_id != ''
-                ORDER BY priority ASC, id ASC
-            """).fetchall()
-            if not nodes:
-                return jsonify({"error": "no_configured_online_nodes"}), 503
-
-            profiles = []
-            for node in nodes:
-                try:
-                    profiles.append(issue_user_vless_uri(connection, account["user_id"], dict(node), now))
-                except VlessProvisioningError as exc:
-                    return jsonify({"error": str(exc)}), 503
-
-        payload = base64.b64encode(("\\n".join(profiles) + "\\n").encode("utf-8")).decode("ascii")
-        response = api.response_class(payload, status=200, mimetype="text/plain")
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
-        response.headers["Profile-Title"] = "FrostVPN"
-        response.headers["Subscription-Userinfo"] = "upload=0; download=0; total=0"
-        return response
 
     @api.route("/webapp/vpn/profile", methods=["POST", "OPTIONS"])
     def webapp_vpn_profile():
@@ -2998,6 +2910,97 @@ def create_api_app():
                 return jsonify({"error": "invalid_host"}), 400
             clean["host"] = value.strip()
         if "port" in body:
+            value = body["port"]
+            if value in (None, ""):
+                clean["port"] = None
+            elif type(value) is int and 1 <= value <= 65535:
+                clean["port"] = value
+            else:
+                return jsonify({"error": "invalid_port"}), 400
+        for key, limit in (("reality_public_key", 256), ("reality_sni", 253), ("reality_short_id", 16)):
+            if key in body:
+                value = body[key]
+                if not isinstance(value, str) or len(value.strip()) > limit:
+                    return jsonify({"error": "invalid_" + key}), 400
+                clean[key] = value.strip()
+        if "enabled" in body:
+            if not isinstance(body["enabled"], bool):
+                return jsonify({"error": "invalid_enabled"}), 400
+            clean["enabled"] = int(body["enabled"])
+        if "priority" in body:
+            if not isinstance(body["priority"], int) or not 0 <= body["priority"] <= 10000:
+                return jsonify({"error": "invalid_priority"}), 400
+            clean["priority"] = body["priority"]
+        clean["updated_at"] = datetime.now(timezone.utc).isoformat()
+        assignments = ", ".join(f"{key}=?" for key in clean)
+        values = list(clean.values()) + [server_id]
+        with db_connection() as connection:
+            row = connection.execute("SELECT code FROM server_nodes WHERE id=?", (server_id,)).fetchone()
+            if not row:
+                return jsonify({"error": "server_not_found"}), 404
+            connection.execute(f"UPDATE server_nodes SET {assignments} WHERE id=?", values)
+            write_admin_audit(connection, "server.update", server_id, actor[0]["id"], actor[1], {"code": row["code"], "fields": sorted(clean.keys())})
+            updated = connection.execute("""
+                SELECT id, code, country_code, country_name, city, flag, region,
+                       status, enabled, priority, created_at, updated_at,
+                       CASE WHEN heartbeat_token_hash != '' THEN 1 ELSE 0 END AS heartbeat_configured,
+                       last_seen_at, last_latency_ms, host, port,
+                       CASE WHEN reality_public_key != '' AND reality_sni != '' AND reality_short_id != '' THEN 1 ELSE 0 END AS vless_configured,
+                       sync.last_sync_at, COALESCE(sync.last_sync_ok, 0) AS last_sync_ok,
+                       COALESCE(sync.synced_clients, 0) AS synced_clients,
+                       COALESCE(sync.last_error, '') AS sync_error,
+                       COALESCE(sync.agent_version, '') AS agent_version
+                FROM server_nodes
+                LEFT JOIN server_node_sync sync ON sync.node_code=server_nodes.code
+                WHERE server_nodes.id=?
+            """, (server_id,)).fetchone()
+        return jsonify({"ok": True, "server": dict(updated)}), 200
+
+    @api.route("/webapp/admin/me", methods=["POST", "OPTIONS"])
+    def webapp_admin_me():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        user, role = miniapp_actor()
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+        rank = ADMIN_RANKS.get(role, ADMIN_RANKS["user"])
+        return jsonify({
+            "user_id": user["id"],
+            "role": role,
+            "rank_title": rank["title"],
+            "rank_level": rank["level"],
+            "permissions": permissions_for_role(role),
+        }), 200
+
+
+
+    def send_admin_invitation_message(target_user_id, target_name, code, invitation_id, expires_at):
+        if not BOT_TOKEN:
+            raise RuntimeError("bot_token_missing")
+        safe_name = escape(target_name or "пользователь")
+        text = (
+            "❄️ <b>FROSTVPN</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "🛡️ <b>ПЕРСОНАЛЬНОЕ ПРИГЛАШЕНИЕ</b>\n\n"
+            f"Привет, <b>{safe_name}</b>!\n"
+            "Владелец FrostVPN приглашает тебя стать <b>администратором проекта</b>.\n\n"
+            "🎟️ <b>ТВОЙ ПЕРСОНАЛЬНЫЙ КОД</b>\n"
+            f"<code>{code}</code>\n\n"
+            "⏳ Срок действия: <b>7 дней</b>\n"
+            "🔒 Код одноразовый и привязан к твоему Telegram-аккаунту.\n\n"
+            "Нажми кнопку ниже, чтобы принять приглашение."
+        )
+        payload = {
+            "chat_id": target_user_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "reply_markup": {
+                "inline_keyboard": [[{
+                    "text": "❄️ Принять приглашение",
+                    "callback_data": "admin_invite:" + str(invitation_id)
+                }]]
+            }
+        }
             value = body["port"]
             if value in (None, ""):
                 clean["port"] = None
