@@ -82,6 +82,23 @@ class FrostVPNApiSmokeTests(unittest.TestCase):
         response = self.client.post("/webapp/me", json={"initData": ""})
         self.assertEqual(response.status_code, 401)
 
+    def test_miniapp_profile_returns_stable_frost_id_stats_and_history(self):
+        first = self.client.post(
+            "/webapp/me", json={"initData": "test-signed-data:70005"}
+        )
+        self.assertEqual(first.status_code, 200)
+        profile = first.get_json()["profile"]
+        self.assertRegex(profile["frost_id"], r"^FROST-[A-F0-9]{8}$")
+        self.assertGreaterEqual(profile["account_age_days"], 1)
+        self.assertEqual(profile["stats"]["demo_orders"], 0)
+        self.assertEqual(profile["stats"]["support_tickets"], 0)
+        self.assertTrue(any(event["event_type"] == "account_created" for event in profile["events"]))
+        second = self.client.post(
+            "/webapp/me", json={"initData": "test-signed-data:70005"}
+        )
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.get_json()["profile"]["frost_id"], profile["frost_id"])
+
     def test_payments_reject_missing_init_data(self):
         response = self.client.post("/webapp/payments", json={"action": "list"})
         self.assertEqual(response.status_code, 401)
