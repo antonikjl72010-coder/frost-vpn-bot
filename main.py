@@ -1155,6 +1155,23 @@ def create_api_app():
     """Create the HTTP API used by the FrostVPN Mini App."""
     api = Flask(__name__)
 
+    def effective_node_status(row, now_utc=None):
+        """Treat stale heartbeats as offline consistently in admin and public views."""
+        status = row["status"]
+        if status in ("not_configured", "maintenance") or not row["heartbeat_token_hash"]:
+            return status
+        last_seen = row["last_seen_at"]
+        if not last_seen:
+            return "offline"
+        try:
+            seen_at = datetime.fromisoformat(last_seen.replace("Z", "+00:00"))
+            if seen_at.tzinfo is None:
+                seen_at = seen_at.replace(tzinfo=timezone.utc)
+            age_seconds = ((now_utc or datetime.now(timezone.utc)) - seen_at.astimezone(timezone.utc)).total_seconds()
+        except (TypeError, ValueError):
+            return "offline"
+        return "offline" if age_seconds > 90 or age_seconds < -60 else "online"
+
     from subscription_api import register_subscription_routes
     register_subscription_routes(api, db_connection, verify_telegram_init_data)
 
@@ -1313,11 +1330,7 @@ def create_api_app():
             "region": row["region"],
             "kind": row["kind"],
             "enabled": bool(row["enabled"]),
-            "status": (
-                "offline" if row["heartbeat_token_hash"] and not row["last_seen_at"]
-                else "offline" if row["heartbeat_token_hash"] and (now_utc - datetime.fromisoformat(row["last_seen_at"])).total_seconds() > 90
-                else row["status"]
-            ),
+            "status": effective_node_status(row, now_utc),
             "latency_ms": row["last_latency_ms"],
             "last_seen_at": row["last_seen_at"] or None,
             "updated_at": row["updated_at"],
@@ -2811,7 +2824,13 @@ def create_api_app():
                     LEFT JOIN server_node_sync sync ON sync.node_code=server_nodes.code
                     ORDER BY priority ASC, id ASC
                 """).fetchall()
-            return jsonify({"servers": [dict(row) for row in rows]}), 200
+            now_utc = datetime.now(timezone.utc)
+            servers = []
+            for row in rows:
+                item = dict(row)
+                item["status"] = effective_node_status(row, now_utc)
+                servers.append(item)
+            return jsonify({"servers": servers}), 200
 
         actor, error = require_role("deputy_owner")
         if error:
