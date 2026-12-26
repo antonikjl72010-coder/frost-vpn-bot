@@ -348,7 +348,8 @@ def init_db():
         """)
         connection.execute("CREATE INDEX IF NOT EXISTS idx_server_nodes_public ON server_nodes(enabled, priority, id)")
         server_columns = {row["name"] for row in connection.execute("PRAGMA table_info(server_nodes)").fetchall()}
-        if "kind" not in server_columns:
+        server_kind_migration = "kind" not in server_columns
+        if server_kind_migration:
             connection.execute("ALTER TABLE server_nodes ADD COLUMN kind TEXT NOT NULL DEFAULT 'backup'")
         server_seed = [
             ("de-1", "DE", "Германия", "", "🇩🇪", "Европа", "primary", 10),
@@ -370,10 +371,11 @@ def init_db():
                 (code, country_code, country_name, city, flag, region, kind, status, enabled, priority, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, 'not_configured', 1, ?, ?, ?)
         """, [(*row, seed_now, seed_now) for row in server_seed])
-        connection.executemany(
-            "UPDATE server_nodes SET kind=?, enabled=1, priority=?, updated_at=? WHERE code=?",
-            [(row[6], row[7], seed_now, row[0]) for row in server_seed],
-        )
+        if server_kind_migration:
+            connection.executemany(
+                "UPDATE server_nodes SET kind=?, enabled=1, priority=?, updated_at=? WHERE code=?",
+                [(row[6], row[7], seed_now, row[0]) for row in server_seed],
+            )
 
         connection.execute("""
             CREATE TABLE IF NOT EXISTS frost_accounts (
@@ -1135,6 +1137,7 @@ def create_api_app():
                 SELECT code, country_code, country_name, city, flag, region, kind,
                        status, enabled, priority, updated_at
                 FROM server_nodes
+                WHERE enabled = 1
                 ORDER BY priority ASC, id ASC
             """).fetchall()
         servers = [{
