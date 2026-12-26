@@ -338,6 +338,9 @@ def init_db():
                 flag TEXT NOT NULL DEFAULT '🌍',
                 region TEXT NOT NULL DEFAULT '',
                 kind TEXT NOT NULL DEFAULT 'backup',
+                heartbeat_token_hash TEXT NOT NULL DEFAULT '',
+                last_seen_at TEXT NOT NULL DEFAULT '',
+                last_latency_ms INTEGER,
                 status TEXT NOT NULL DEFAULT 'not_configured'
                     CHECK(status IN ('not_configured','online','offline','maintenance')),
                 enabled INTEGER NOT NULL DEFAULT 0,
@@ -351,6 +354,12 @@ def init_db():
         server_kind_migration = "kind" not in server_columns
         if server_kind_migration:
             connection.execute("ALTER TABLE server_nodes ADD COLUMN kind TEXT NOT NULL DEFAULT 'backup'")
+        if "heartbeat_token_hash" not in server_columns:
+            connection.execute("ALTER TABLE server_nodes ADD COLUMN heartbeat_token_hash TEXT NOT NULL DEFAULT ''")
+        if "last_seen_at" not in server_columns:
+            connection.execute("ALTER TABLE server_nodes ADD COLUMN last_seen_at TEXT NOT NULL DEFAULT ''")
+        if "last_latency_ms" not in server_columns:
+            connection.execute("ALTER TABLE server_nodes ADD COLUMN last_latency_ms INTEGER")
         server_seed = [
             ("de-1", "DE", "Германия", "", "🇩🇪", "Европа", "primary", 10),
             ("nl-1", "NL", "Нидерланды", "", "🇳🇱", "Европа", "primary", 20),
@@ -1126,6 +1135,36 @@ def create_api_app():
     """Create the HTTP API used by the FrostVPN Mini App."""
     api = Flask(__name__)
 
+    @api.route("/internal/server/heartbeat", methods=["POST", "OPTIONS"])
+    def server_heartbeat():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        code = body.get("code")
+        token = request.headers.get("X-Frost-Node-Token", "")
+        if not isinstance(code, str) or not code or not isinstance(token, str) or not token:
+            return jsonify({"error": "missing_node_credentials"}), 401
+        with db_connection() as connection:
+            node = connection.execute(
+                "SELECT id, heartbeat_token_hash, status FROM server_nodes WHERE code=?", (code,)
+            ).fetchone()
+            if not node or not node["heartbeat_token_hash"]:
+                return jsonify({"error": "node_not_enrolled"}), 401
+            supplied_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(supplied_hash, node["heartbeat_token_hash"]):
+                return jsonify({"error": "invalid_node_credentials"}), 401
+            if node["status"] == "maintenance":
+                return jsonify({"error": "node_in_maintenance"}), 409
+            latency = body.get("latency_ms")
+            if latency is not None and (not isinstance(latency, int) or isinstance(latency, bool) or not 0 <= latency <= 60000):
+                return jsonify({"error": "invalid_latency"}), 400
+            now = datetime.now(timezone.utc).isoformat()
+            connection.execute(
+                """UPDATE server_nodes SET status='online', last_seen_at=?, last_latency_ms=?, updated_at=? WHERE id=?""",
+                (now, latency, now, node["id"]),
+            )
+        return jsonify({"ok": True, "code": code, "received_at": now}), 200
+
     # Public status is backed by persisted node records. A location is never
     # reported online until an actual node health integration is connected.
     @api.route("/servers/status", methods=["GET", "OPTIONS"])
@@ -1135,11 +1174,13 @@ def create_api_app():
         with db_connection() as connection:
             rows = connection.execute("""
                 SELECT code, country_code, country_name, city, flag, region, kind,
+                       heartbeat_token_hash, last_seen_at, last_latency_ms,
                        status, enabled, priority, updated_at
                 FROM server_nodes
                 WHERE enabled = 1
                 ORDER BY priority ASC, id ASC
             """).fetchall()
+        now_utc = datetime.now(timezone.utc)
         servers = [{
             "id": row["code"],
             "country_code": row["country_code"],
@@ -1149,8 +1190,13 @@ def create_api_app():
             "region": row["region"],
             "kind": row["kind"],
             "enabled": bool(row["enabled"]),
-            "status": row["status"],
-            "latency_ms": None,
+            "status": (
+                "offline" if row["heartbeat_token_hash"] and not row["last_seen_at"]
+                else "offline" if row["heartbeat_token_hash"] and (now_utc - datetime.fromisoformat(row["last_seen_at"])).total_seconds() > 90
+                else row["status"]
+            ),
+            "latency_ms": row["last_latency_ms"],
+            "last_seen_at": row["last_seen_at"] or None,
             "updated_at": row["updated_at"],
         } for row in rows]
         return jsonify({
@@ -2574,7 +2620,9 @@ def create_api_app():
             with db_connection() as connection:
                 rows = connection.execute("""
                     SELECT id, code, country_code, country_name, city, flag, region,
-                           status, enabled, priority, created_at, updated_at
+                           status, enabled, priority, created_at, updated_at,
+                           CASE WHEN heartbeat_token_hash != '' THEN 1 ELSE 0 END AS heartbeat_configured,
+                           last_seen_at, last_latency_ms
                     FROM server_nodes ORDER BY priority ASC, id ASC
                 """).fetchall()
             return jsonify({"servers": [dict(row) for row in rows]}), 200
@@ -2612,6 +2660,27 @@ def create_api_app():
             return jsonify({"error": "server_code_exists"}), 409
         return jsonify({"ok": True, "id": server_id, "code": code}), 201
 
+    @api.route("/webapp/admin/servers/<int:server_id>/heartbeat-token", methods=["POST", "OPTIONS"])
+    def webapp_admin_server_heartbeat_token(server_id):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        actor, error = require_role("deputy_owner")
+        if error:
+            return error
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        now = datetime.now(timezone.utc).isoformat()
+        with db_connection() as connection:
+            row = connection.execute("SELECT code FROM server_nodes WHERE id=?", (server_id,)).fetchone()
+            if not row:
+                return jsonify({"error": "server_not_found"}), 404
+            connection.execute(
+                "UPDATE server_nodes SET heartbeat_token_hash=?, last_seen_at='', last_latency_ms=NULL, status='offline', updated_at=? WHERE id=?",
+                (token_hash, now, server_id),
+            )
+            write_admin_audit(connection, "server.heartbeat_token.rotate", server_id, actor[0]["id"], actor[1], {"code": row["code"]})
+        return jsonify({"ok": True, "code": row["code"], "token": token, "warning": "Store this token securely. It is shown only once."}), 200
+
     @api.route("/webapp/admin/servers/<int:server_id>", methods=["PATCH", "DELETE", "OPTIONS"])
     def webapp_admin_server_detail(server_id):
         if request.method == "OPTIONS":
@@ -2641,9 +2710,13 @@ def create_api_app():
                     return jsonify({"error": "invalid_" + key}), 400
                 clean[key] = value.strip()
         if "status" in body:
-            if body["status"] not in {"not_configured", "online", "offline", "maintenance"}:
-                return jsonify({"error": "invalid_status"}), 400
+            if body["status"] not in {"not_configured", "maintenance"}:
+                return jsonify({"error": "status_managed_by_heartbeat"}), 400
             clean["status"] = body["status"]
+            if body["status"] == "not_configured":
+                clean["heartbeat_token_hash"] = ""
+                clean["last_seen_at"] = ""
+                clean["last_latency_ms"] = None
         if "enabled" in body:
             if not isinstance(body["enabled"], bool):
                 return jsonify({"error": "invalid_enabled"}), 400
@@ -2663,7 +2736,9 @@ def create_api_app():
             write_admin_audit(connection, "server.update", server_id, actor[0]["id"], actor[1], {"code": row["code"], "fields": sorted(clean.keys())})
             updated = connection.execute("""
                 SELECT id, code, country_code, country_name, city, flag, region,
-                       status, enabled, priority, created_at, updated_at
+                       status, enabled, priority, created_at, updated_at,
+                       CASE WHEN heartbeat_token_hash != '' THEN 1 ELSE 0 END AS heartbeat_configured,
+                       last_seen_at, last_latency_ms
                 FROM server_nodes WHERE id=?
             """, (server_id,)).fetchone()
         return jsonify({"ok": True, "server": dict(updated)}), 200
