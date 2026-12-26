@@ -393,6 +393,15 @@ def init_db():
             )
         """)
         now = datetime.now(timezone.utc).isoformat()
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS frost_catalog_migrations (
+                migration_key TEXT PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            )
+        """)
+        catalogue_migrated = connection.execute(
+            "SELECT 1 FROM frost_catalog_migrations WHERE migration_key='stars_catalog_v1'"
+        ).fetchone()
         default_plans = [
             ("frost_trial", "Frost Trial", 0, 3, 2, 1, now, 5),
             ("frost_mini", "Frost Mini", 29, 7, 5, 1, now, 12),
@@ -410,15 +419,20 @@ def init_db():
             ("frost_infinity", "Frost Infinity", 0, 365, 1024, 1, now, 499),
             ("frost_ultimate", "Frost Ultimate", 0, 365, 2048, 1, now, 699)
         ]
-        connection.executemany("""
-            INSERT INTO subscription_plans
-                (code, title, price_rub, duration_days, quota_gb, active, updated_at, price_stars)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(code) DO UPDATE SET
-                title=excluded.title, price_rub=excluded.price_rub,
-                duration_days=excluded.duration_days, quota_gb=excluded.quota_gb,
-                active=1, updated_at=excluded.updated_at, price_stars=excluded.price_stars
-        """, default_plans)
+        if not catalogue_migrated:
+            connection.executemany("""
+                INSERT INTO subscription_plans
+                    (code, title, price_rub, duration_days, quota_gb, active, updated_at, price_stars)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(code) DO UPDATE SET
+                    title=excluded.title, price_rub=excluded.price_rub,
+                    duration_days=excluded.duration_days, quota_gb=excluded.quota_gb,
+                    active=1, updated_at=excluded.updated_at, price_stars=excluded.price_stars
+            """, default_plans)
+            connection.execute(
+                "INSERT INTO frost_catalog_migrations(migration_key, applied_at) VALUES ('stars_catalog_v1', ?)",
+                (now,),
+            )
 
 
 
