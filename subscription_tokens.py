@@ -24,35 +24,6 @@ def _hash_token(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def get_or_create_subscription_token(connection, user_id, now=None):
-    """Return an existing plaintext token only if retained; otherwise create one.
-
-    Plaintext tokens are intentionally not stored. The caller receives a new token
-    only at creation/rotation time, so this function uses a separate link secret
-    table design and returns the token only when it is first created.
-    """
-    ensure_subscription_tokens_schema(connection)
-    row = connection.execute(
-        "SELECT token_hash, revoked_at FROM subscription_tokens WHERE user_id=?",
-        (user_id,),
-    ).fetchone()
-    if row and not row["revoked_at"]:
-        return None
-
-    token = secrets.token_urlsafe(32)
-    now_text = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-    connection.execute("""
-        INSERT INTO subscription_tokens(user_id, token_hash, created_at, rotated_at, revoked_at)
-        VALUES (?, ?, ?, ?, NULL)
-        ON CONFLICT(user_id) DO UPDATE SET
-            token_hash=excluded.token_hash,
-            created_at=excluded.created_at,
-            rotated_at=excluded.rotated_at,
-            revoked_at=NULL
-    """, (user_id, _hash_token(token), now_text, now_text))
-    return token
-
-
 def rotate_subscription_token(connection, user_id, now=None):
     ensure_subscription_tokens_schema(connection)
     token = secrets.token_urlsafe(32)
