@@ -62,26 +62,17 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
             account, error = _active_account(connection, user["id"], now)
             if error:
                 return jsonify({"error": error}), 403
-            existing = connection.execute(
-                "SELECT token_hash FROM vpn_subscription_links WHERE user_id=?",
-                (user["id"],),
-            ).fetchone()
-            if existing:
-                token_hash = existing["token_hash"]
-                # Existing links are intentionally not recoverable from the hash.
-                # A new token is issued only when the user explicitly requests rotation.
-                return jsonify({
-                    "ok": True,
-                    "link_exists": True,
-                    "message": "Ссылка уже создана. Для повторного получения используйте сохранённую ссылку.",
-                }), 200
-
+            # Reissuing the link rotates its secret and immediately invalidates the previous URL.
             token = secrets.token_urlsafe(32)
             token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-            connection.execute(
-                "INSERT INTO vpn_subscription_links(user_id,token_hash,created_at) VALUES(?,?,?)",
-                (user["id"], token_hash, now.isoformat()),
-            )
+            connection.execute("""
+                INSERT INTO vpn_subscription_links(user_id,token_hash,created_at,rotated_at)
+                VALUES(?,?,?,NULL)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    token_hash=excluded.token_hash,
+                    created_at=excluded.created_at,
+                    rotated_at=excluded.created_at
+            """, (user["id"], token_hash, now.isoformat()))
         return jsonify({
             "ok": True,
             "subscription_url": request.url_root.rstrip("/") + "/sub/" + token,
