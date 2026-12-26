@@ -72,6 +72,41 @@ class FrostVPNApiSmokeTests(unittest.TestCase):
         response = self.client.post("/webapp/payments", json={"action": "list"})
         self.assertEqual(response.status_code, 401)
 
+    def test_admin_can_assign_test_plan_and_reset_usage_and_bonuses(self):
+        with main.db_connection() as connection:
+            connection.execute(
+                """INSERT OR REPLACE INTO subscription_plans
+                   (code,title,price_rub,duration_days,quota_gb,active,updated_at)
+                   VALUES ('frost_mini','Frost Mini',0,30,10,1,'2026-12-26')"""
+            )
+            connection.execute(
+                """INSERT OR REPLACE INTO users
+                   (user_id,active,plan,started_at,expires_at,quota_gb,used_bytes,
+                    bonus_gb,bonus_month,last_reset_month)
+                   VALUES (8352668304,0,'free',NULL,NULL,30,987654321,7,'2026-12','2026-11')"""
+            )
+        with patch.object(main, "require_role", return_value=(({"id": 999}, "admin"), None)):
+            response = self.client.post(
+                "/webapp/admin/users/8352668304/subscription",
+                json={"action": "set_plan", "plan": "frost_mini", "days": 30, "quota_gb": 10},
+            )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        with main.db_connection() as connection:
+            user = connection.execute(
+                """SELECT active,plan,quota_gb,used_bytes,bonus_gb,bonus_month,
+                          started_at,expires_at
+                   FROM users WHERE user_id=8352668304"""
+            ).fetchone()
+        self.assertEqual(user["active"], 1)
+        self.assertEqual(user["plan"], "frost_mini")
+        self.assertEqual(user["quota_gb"], 10)
+        self.assertEqual(user["used_bytes"], 0)
+        self.assertEqual(user["bonus_gb"], 0)
+        self.assertIsNone(user["bonus_month"])
+        self.assertTrue(user["started_at"])
+        self.assertTrue(user["expires_at"])
+
+
     def test_admin_news_route_is_registered_and_protected(self):
         self.assertIn("/webapp/admin/news", {
             rule.rule for rule in self.app.url_map.iter_rules()
