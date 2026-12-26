@@ -883,10 +883,17 @@ def create_api_app():
                 ).fetchone()
                 if plan is None:
                     return jsonify({"error": "plan_not_found_or_inactive"}), 404
-                expiry = (now + timedelta(days=int(plan["duration_days"]))).isoformat()
+                try:
+                    days = int(body.get("days", plan["duration_days"]))
+                    quota = int(body.get("quota_gb", plan["quota_gb"]))
+                except (TypeError, ValueError, OverflowError):
+                    return jsonify({"error": "invalid_subscription_settings"}), 400
+                if not 1 <= days <= 365 or not 1 <= quota <= 10000:
+                    return jsonify({"error": "subscription_settings_out_of_range"}), 400
+                expiry = (now + timedelta(days=days)).isoformat()
                 connection.execute(
                     "UPDATE users SET active=1, plan=?, started_at=?, expires_at=?, quota_gb=?, used_bytes=0, bonus_gb=0, bonus_month=? WHERE user_id=?",
-                    (code, now.isoformat(), expiry, int(plan["quota_gb"]), now.strftime("%Y-%m"), user_id),
+                    (code, now.isoformat(), expiry, quota, now.strftime("%Y-%m"), user_id),
                 )
             elif action == "extend_days":
                 try:
