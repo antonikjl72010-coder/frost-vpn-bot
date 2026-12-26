@@ -127,6 +127,10 @@ def register(api, db_connection, verify_telegram_init_data):
             claimed_rows = connection.execute(
                 "SELECT task_key FROM community_task_claims WHERE user_id=?", (user_id,)
             ).fetchall()
+            daily_claim_count = connection.execute(
+                "SELECT COUNT(*) FROM community_task_claims WHERE user_id=? AND task_key LIKE 'daily:%'",
+                (user_id,),
+            ).fetchone()[0]
             ledger = connection.execute(
                 "SELECT points_delta,title,created_at FROM community_points_ledger WHERE user_id=? ORDER BY id DESC LIMIT 30",
                 (user_id,),
@@ -143,6 +147,20 @@ def register(api, db_connection, verify_telegram_init_data):
         progress = 100 if next_level is None else min(100, round(
             (points-current_level["min"])/(next_level["min"]-current_level["min"])*100))
         claimed = {row["task_key"] for row in claimed_rows}
+        achievements = [
+            {"key":"first_step","icon":"❄️","title":"Первый лёд",
+             "description":"Набери первые 5 демо-баллов","unlocked":points >= 5},
+            {"key":"daily_three","icon":"📅","title":"Ритм зимы",
+             "description":"Забери ежедневный бонус 3 раза","unlocked":daily_claim_count >= 3},
+            {"key":"team_one","icon":"👥","title":"Командный игрок",
+             "description":"Пригласи первого участника","unlocked":referrals >= 1},
+            {"key":"team_five","icon":"🤝","title":"Своя команда",
+             "description":"Пригласи 5 участников","unlocked":referrals >= 5},
+            {"key":"promo_explorer","icon":"🎟️","title":"Исследователь бонусов",
+             "description":"Активируй демонстрационный промокод","unlocked":promo_count >= 1},
+            {"key":"frost_legend","icon":"🏆","title":"Легенда Frost",
+             "description":"Достигни 300 демо-баллов","unlocked":points >= 300},
+        ]
         task_state = []
         for task in tasks:
             claim_key = f'daily:{today}' if task["key"] == "daily" else task["key"]
@@ -169,4 +187,6 @@ def register(api, db_connection, verify_telegram_init_data):
         history.sort(key=lambda item:item["created_at"] or "", reverse=True)
         return jsonify({"points":points,"referrals":int(referrals),"level":current_level["name"],
             "level_min":current_level["min"],"next_level":next_level,"progress":progress,
-            "tasks":task_state,"history":history[:40],"demo_only":True}), 200
+            "tasks":task_state,"achievements":achievements,
+            "achievement_count":sum(1 for item in achievements if item["unlocked"]),
+            "history":history[:40],"demo_only":True}), 200
