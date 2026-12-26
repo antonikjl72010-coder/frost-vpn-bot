@@ -102,7 +102,7 @@ def register(app, db, owner_id):
         ok=failed=0
         for target in telegram_ids:
             try:
-                await context.bot.send_message(chat_id=target,text="📣 Новости FrostVPN\\n\\n"+msg)
+                await context.bot.send_message(chat_id=target,text="📣 Новости FrostVPN\n\n"+msg)
                 ok+=1
             except Exception:
                 failed+=1
