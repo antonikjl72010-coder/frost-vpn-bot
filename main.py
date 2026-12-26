@@ -1830,6 +1830,28 @@ def create_api_app():
                                (user["id"], invite["created_by"], now_text))
         return jsonify({"ok": True, "role": "admin"}), 200
 
+    @api.route("/webapp/admin/giveaways/create", methods=["POST", "OPTIONS"])
+    def webapp_admin_giveaway_create():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        from giveaways import PRIZES, DURATIONS
+        body = request.get_json(silent=True) or {}
+        prize, count, hours = body.get("prize"), body.get("winners_count"), body.get("hours")
+        if prize not in PRIZES or type(count) is not int or count not in (1, 2, 3, 5, 10) or type(hours) is not int or hours not in DURATIONS.values():
+            return jsonify(error="invalid_giveaway"), 400
+        dest = os.getenv("FROST_GIVEAWAY_CHANNEL_ID", "").strip()
+        if not dest:
+            return jsonify(error="giveaway_channel_not_configured"), 503
+        now = datetime.now(timezone.utc)
+        with db_connection() as c:
+            cur = c.execute("INSERT INTO giveaways(creator,prize,winners_count,created_at,ends_at,channel_id,status,announce_pending) VALUES(?,?,?,?,?,?,'open',1)",
+                            (int(auth["id"]), prize, count, now.isoformat(), (now+timedelta(hours=hours)).isoformat(), dest))
+            gid = cur.lastrowid
+        return jsonify(ok=True, id=gid, publication="queued")
+
     @api.route("/webapp/admin/giveaways/<int:gid>/action", methods=["POST", "OPTIONS"])
     def webapp_admin_giveaway_action(gid):
         if request.method == "OPTIONS":
