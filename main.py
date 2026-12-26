@@ -2907,6 +2907,8 @@ def main():
     global community_referral, community_profile
     from community import register as register_community
     community_referral, community_profile = register_community(application, db_connection, os.getenv("FROST_OWNER_ID", "").strip())
+    from admin_tools import register as register_admin_tools
+    register_admin_tools(application, db_connection, os.getenv("FROST_OWNER_ID", "").strip())
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:"))
     application.add_handler(CallbackQueryHandler(admin_invitation_callback, pattern=r"^admin_invite:"))
