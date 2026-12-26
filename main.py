@@ -360,6 +360,15 @@ def init_db():
             connection.execute("ALTER TABLE server_nodes ADD COLUMN last_seen_at TEXT NOT NULL DEFAULT ''")
         if "last_latency_ms" not in server_columns:
             connection.execute("ALTER TABLE server_nodes ADD COLUMN last_latency_ms INTEGER")
+        for column, definition in {
+            "host": "TEXT NOT NULL DEFAULT ''",
+            "port": "INTEGER",
+            "reality_public_key": "TEXT NOT NULL DEFAULT ''",
+            "reality_sni": "TEXT NOT NULL DEFAULT ''",
+            "reality_short_id": "TEXT NOT NULL DEFAULT ''",
+        }.items():
+            if column not in server_columns:
+                connection.execute(f"ALTER TABLE server_nodes ADD COLUMN {column} {definition}")
         server_seed = [
             ("de-1", "DE", "Германия", "", "🇩🇪", "Европа", "primary", 10),
             ("nl-1", "NL", "Нидерланды", "", "🇳🇱", "Европа", "primary", 20),
@@ -1303,6 +1312,61 @@ def create_api_app():
                 "preferences": preferences,
                 "updated_at": row["updated_at"],
             },
+        }), 200
+
+    @api.route("/webapp/vpn/profile", methods=["POST", "OPTIONS"])
+    def webapp_vpn_profile():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        user = verify_telegram_init_data(body.get("initData", ""))
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+        from xray_adapter import issue_user_vless_uri, VlessProvisioningError
+        now = datetime.now(timezone.utc)
+        with db_connection() as connection:
+            account = connection.execute(
+                "SELECT active, plan, expires_at FROM users WHERE user_id=?",
+                (user["id"],),
+            ).fetchone()
+            if not account or not account["active"]:
+                return jsonify({"error": "subscription_inactive"}), 403
+            try:
+                expiry = datetime.fromisoformat((account["expires_at"] or "").replace("Z", "+00:00"))
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                if expiry <= now:
+                    connection.execute("UPDATE users SET active=0 WHERE user_id=?", (user["id"],))
+                    return jsonify({"error": "subscription_expired"}), 403
+            except (TypeError, ValueError):
+                return jsonify({"error": "subscription_expiry_invalid"}), 409
+
+            nodes = connection.execute("""
+                SELECT code, host, port, reality_public_key AS public_key,
+                       reality_sni AS sni, reality_short_id AS short_id,
+                       status, enabled
+                FROM server_nodes
+                WHERE enabled=1 AND status='online'
+                  AND host != '' AND port IS NOT NULL
+                  AND reality_public_key != '' AND reality_sni != '' AND reality_short_id != ''
+                ORDER BY priority ASC, id ASC
+            """).fetchall()
+            if not nodes:
+                return jsonify({"error": "no_configured_online_nodes",
+                                "message": "Сейчас нет настроенного VPN-сервера."}), 503
+            profiles = []
+            for node in nodes:
+                try:
+                    uri = issue_user_vless_uri(connection, user["id"], dict(node), now)
+                except VlessProvisioningError as exc:
+                    return jsonify({"error": str(exc)}), 409
+                profiles.append({"server": node["code"], "uri": uri})
+        return jsonify({
+            "ok": True,
+            "plan": account["plan"] or "free",
+            "expires_at": account["expires_at"],
+            "profiles": profiles,
+            "mode": "vless_reality",
         }), 200
 
     @api.route("/changelog", methods=["GET", "OPTIONS"])
@@ -2622,7 +2686,8 @@ def create_api_app():
                     SELECT id, code, country_code, country_name, city, flag, region,
                            status, enabled, priority, created_at, updated_at,
                            CASE WHEN heartbeat_token_hash != '' THEN 1 ELSE 0 END AS heartbeat_configured,
-                           last_seen_at, last_latency_ms
+                           last_seen_at, last_latency_ms, host, port,
+                           CASE WHEN reality_public_key != '' AND reality_sni != '' AND reality_short_id != '' THEN 1 ELSE 0 END AS vless_configured
                     FROM server_nodes ORDER BY priority ASC, id ASC
                 """).fetchall()
             return jsonify({"servers": [dict(row) for row in rows]}), 200
@@ -2698,7 +2763,8 @@ def create_api_app():
             return jsonify({"ok": True}), 200
 
         body = request.get_json(silent=True) or {}
-        allowed = {"country_name", "city", "flag", "region", "status", "enabled", "priority"}
+        allowed = {"country_name", "city", "flag", "region", "status", "enabled", "priority",
+                   "host", "port", "reality_public_key", "reality_sni", "reality_short_id"}
         if not body or set(body) - allowed:
             return jsonify({"error": "invalid_server_fields"}), 400
         clean = {}
@@ -2717,6 +2783,22 @@ def create_api_app():
                 clean["heartbeat_token_hash"] = ""
                 clean["last_seen_at"] = ""
                 clean["last_latency_ms"] = None
+        if "host" in body:
+            value = body["host"]
+            if not isinstance(value, str) or len(value.strip()) > 253:
+                return jsonify({"error": "invalid_host"}), 400
+            clean["host"] = value.strip()
+        if "port" in body:
+            value = body["port"]
+            if type(value) is not int or not 1 <= value <= 65535:
+                return jsonify({"error": "invalid_port"}), 400
+            clean["port"] = value
+        for key, limit in (("reality_public_key", 256), ("reality_sni", 253), ("reality_short_id", 16)):
+            if key in body:
+                value = body[key]
+                if not isinstance(value, str) or len(value.strip()) > limit:
+                    return jsonify({"error": "invalid_" + key}), 400
+                clean[key] = value.strip()
         if "enabled" in body:
             if not isinstance(body["enabled"], bool):
                 return jsonify({"error": "invalid_enabled"}), 400
@@ -2738,7 +2820,8 @@ def create_api_app():
                 SELECT id, code, country_code, country_name, city, flag, region,
                        status, enabled, priority, created_at, updated_at,
                        CASE WHEN heartbeat_token_hash != '' THEN 1 ELSE 0 END AS heartbeat_configured,
-                       last_seen_at, last_latency_ms
+                       last_seen_at, last_latency_ms, host, port,
+                       CASE WHEN reality_public_key != '' AND reality_sni != '' AND reality_short_id != '' THEN 1 ELSE 0 END AS vless_configured
                 FROM server_nodes WHERE id=?
             """, (server_id,)).fetchone()
         return jsonify({"ok": True, "server": dict(updated)}), 200
