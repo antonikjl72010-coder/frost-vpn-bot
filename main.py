@@ -346,6 +346,9 @@ def init_db():
                 updated_at TEXT NOT NULL
             )
         """)
+        plan_columns = {row["name"] for row in connection.execute("PRAGMA table_info(subscription_plans)").fetchall()}
+        if "price_stars" not in plan_columns:
+            connection.execute("ALTER TABLE subscription_plans ADD COLUMN price_stars INTEGER NOT NULL DEFAULT 0")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS test_payments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -364,6 +367,8 @@ def init_db():
         payment_columns = {row["name"] for row in connection.execute("PRAGMA table_info(test_payments)").fetchall()}
         if "payment_method" not in payment_columns:
             connection.execute("ALTER TABLE test_payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'demo'")
+        if "amount_stars" not in payment_columns:
+            connection.execute("ALTER TABLE test_payments ADD COLUMN amount_stars INTEGER NOT NULL DEFAULT 0")
 
         connection.execute("""
             CREATE TABLE IF NOT EXISTS promo_codes (
@@ -389,29 +394,31 @@ def init_db():
         """)
         now = datetime.now(timezone.utc).isoformat()
         default_plans = [
-            ("frost_mini", "Frost Mini", 29, 7, 5, 1, now),
-            ("frost_start", "Frost Start", 79, 30, 15, 1, now),
-            ("frost_basic", "Frost Basic", 129, 30, 30, 1, now),
-            ("frost_plus", "Frost Plus", 179, 30, 60, 1, now),
-            ("frost_pro", "Frost Pro", 249, 30, 100, 1, now),
-            ("frost_pro_plus", "Frost Pro+", 349, 30, 200, 1, now),
-            ("frost_ultra", "Frost Ultra", 499, 90, 300, 1, now),
-            ("frost_ultra_plus", "Frost Ultra+", 799, 180, 500, 1, now),
-            ("frost_max", "Frost Max", 1199, 365, 1024, 1, now),
+            ("frost_trial", "Frost Trial", 0, 3, 2, 1, now, 5),
+            ("frost_mini", "Frost Mini", 29, 7, 5, 1, now, 12),
+            ("frost_start", "Frost Start", 79, 14, 10, 1, now, 19),
+            ("frost_basic", "Frost Basic", 129, 30, 20, 1, now, 29),
+            ("frost_lite", "Frost Lite", 0, 30, 35, 1, now, 39),
+            ("frost_plus", "Frost Plus", 179, 30, 50, 1, now, 55),
+            ("frost_comfort", "Frost Comfort", 0, 30, 75, 1, now, 69),
+            ("frost_pro", "Frost Pro", 249, 30, 100, 1, now, 89),
+            ("frost_pro_plus", "Frost Pro+", 349, 60, 150, 1, now, 129),
+            ("frost_ultra", "Frost Ultra", 499, 90, 250, 1, now, 179),
+            ("frost_ultra_plus", "Frost Ultra+", 799, 120, 350, 1, now, 229),
+            ("frost_power", "Frost Power", 0, 180, 500, 1, now, 299),
+            ("frost_max", "Frost Max", 1199, 365, 750, 1, now, 399),
+            ("frost_infinity", "Frost Infinity", 0, 365, 1024, 1, now, 499),
+            ("frost_ultimate", "Frost Ultimate", 0, 365, 2048, 1, now, 699)
         ]
         connection.executemany("""
-            INSERT OR IGNORE INTO subscription_plans
-                (code, title, price_rub, duration_days, quota_gb, active, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO subscription_plans
+                (code, title, price_rub, duration_days, quota_gb, active, updated_at, price_stars)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(code) DO UPDATE SET
+                title=excluded.title, price_rub=excluded.price_rub,
+                duration_days=excluded.duration_days, quota_gb=excluded.quota_gb,
+                active=1, updated_at=excluded.updated_at, price_stars=excluded.price_stars
         """, default_plans)
-        # Correct the original built-in Pro seed (90 days) to the published
-        # catalogue value (30 days), without overwriting later admin edits.
-        connection.execute("""
-            UPDATE subscription_plans
-            SET duration_days = 30, updated_at = ?
-            WHERE code = 'frost_pro' AND price_rub = 249
-              AND duration_days = 90 AND quota_gb = 100
-        """, (now,))
 
 
 
@@ -600,15 +607,15 @@ async def menu_callback(
     elif section == "subscription":
         with db_connection() as connection:
             plans = connection.execute(
-                """SELECT title, price_rub, duration_days, quota_gb
+                """SELECT title, price_stars, duration_days, quota_gb
                    FROM subscription_plans WHERE active=1
-                   ORDER BY price_rub ASC"""
+                   ORDER BY price_stars ASC"""
             ).fetchall()
         plan_lines = []
         for plan in plans:
             quota = "1 ТБ" if plan["quota_gb"] >= 1024 else f'{plan["quota_gb"]} ГБ'
             plan_lines.append(
-                f'• <b>{escape(plan["title"])}</b> — {plan["price_rub"]} ₽ / '
+                f'• <b>{escape(plan["title"])}</b> — {plan["price_stars"]} ⭐ / '
                 f'{plan["duration_days"]} дн. / {quota}'
             )
         message = (
@@ -1443,8 +1450,8 @@ def create_api_app():
             return ("", 204)
         with db_connection() as connection:
             rows = connection.execute("""
-                SELECT code, title, price_rub, duration_days, quota_gb
-                FROM subscription_plans WHERE active = 1 ORDER BY price_rub
+                SELECT code, title, price_rub, price_stars, duration_days, quota_gb
+                FROM subscription_plans WHERE active = 1 ORDER BY price_stars
             """).fetchall()
         return jsonify({"plans": [dict(row) for row in rows],
                         "payment_mode": "test_only"}), 200
@@ -2484,8 +2491,13 @@ def create_api_app():
                     "банковская карта": "card",
                     "карта": "card",
                 }
+                payment_method_aliases.update({
+                    "stars": "telegram_stars_demo",
+                    "telegram_stars": "telegram_stars_demo",
+                    "telegram_stars_demo": "telegram_stars_demo",
+                })
                 payment_method = payment_method_aliases.get(payment_method_value, payment_method_value)
-                if payment_method not in {"sbp", "card"}:
+                if payment_method not in {"sbp", "card", "telegram_stars_demo"}:
                     return jsonify({"error": "invalid_payment_method"}), 400
                 if not plan_code:
                     return jsonify({"error": "plan_required"}), 400
@@ -2495,7 +2507,7 @@ def create_api_app():
                 if account is None:
                     return jsonify({"error": "user_not_found"}), 404
                 plan = connection.execute("""
-                    SELECT code,title,price_rub FROM subscription_plans
+                    SELECT code,title,price_rub,price_stars FROM subscription_plans
                     WHERE code=? AND active=1
                 """, (plan_code,)).fetchone()
                 if plan is None:
@@ -2503,10 +2515,10 @@ def create_api_app():
                 payment_ref = "TEST-" + secrets.token_hex(5).upper()
                 cursor = connection.execute("""
                     INSERT INTO test_payments
-                        (payment_ref,user_id,plan_code,plan_title,amount_rub,status,mode,created_at,updated_at,payment_method)
-                    VALUES (?,?,?,?,?,'pending','test_only',?,?,?)
+                        (payment_ref,user_id,plan_code,plan_title,amount_rub,amount_stars,status,mode,created_at,updated_at,payment_method)
+                    VALUES (?,?,?,?,?,?,'pending','test_only',?,?,?)
                 """, (payment_ref,user["id"],plan["code"],plan["title"],
-                      int(plan["price_rub"]),now,now,payment_method))
+                      int(plan["price_rub"]), int(plan["price_stars"]), now, now, payment_method))
                 queue_user_notification(
                     connection, user["id"], "payment", "❄️ Заказ оформлен!",
                     (
@@ -2514,7 +2526,7 @@ def create_api_app():
                         "━━━━━━━━━━━━━━━━━━━━\n\n"
                         f"💎 Тариф\n{plan['title']}\n\n"
                         f"🧾 Номер заказа\n{payment_ref}\n\n"
-                        f"💳 Сумма в макете\n{int(plan['price_rub'])} ₽\n\n"
+                        f"⭐ Сумма в макете\n{int(plan['price_stars'])} ⭐\n\n"
                         "━━━━━━━━━━━━━━━━━━━━\n"
                         "🧪 DEMO MODE · ТЕСТОВАЯ ЗАПИСЬ\n"
                         "Оплата не выполнялась. Деньги не списывались, подписка не активирована."
@@ -2526,6 +2538,7 @@ def create_api_app():
                     "payment_ref": payment_ref,
                     "plan_title": plan["title"],
                     "amount_rub": int(plan["price_rub"]),
+                    "amount_stars": int(plan["price_stars"]),
                     "payment_method": payment_method,
                     "status": "pending",
                     "mode": "test_only",
@@ -2533,7 +2546,7 @@ def create_api_app():
                 }), 201
 
             rows = connection.execute("""
-                SELECT id,payment_ref,plan_code,plan_title,amount_rub,status,
+                SELECT id,payment_ref,plan_code,plan_title,amount_rub,amount_stars,status,
                        mode,payment_method,created_at,updated_at
                 FROM test_payments
                 WHERE user_id=?
@@ -2964,7 +2977,7 @@ def create_api_app():
             return jsonify({"ok": True}), 200
         with db_connection() as connection:
             rows = connection.execute(
-                "SELECT code, title, price_rub, duration_days, quota_gb, active FROM subscription_plans ORDER BY price_rub"
+                "SELECT code, title, price_rub, price_stars, duration_days, quota_gb, active FROM subscription_plans ORDER BY price_stars"
             ).fetchall()
         return jsonify({"plans": [dict(row) for row in rows]}), 200
 
