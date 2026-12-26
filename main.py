@@ -2048,7 +2048,7 @@ def create_api_app():
     def admin_support():
         if request.method == "OPTIONS":
             return ("", 204)
-        auth, error = require_role("moderator")
+        auth, error = require_role("trainee")
         if error:
             return error
         body = request.get_json(silent=True) or {}
@@ -2068,6 +2068,8 @@ def create_api_app():
                     ]
                     tickets.append(item)
                 return jsonify(tickets=tickets)
+            if auth[1] == "trainee":
+                return jsonify(error="forbidden"), 403
             try:
                 ticket = int(body["ticket"])
             except (ValueError, TypeError):
