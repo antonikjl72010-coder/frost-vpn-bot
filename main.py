@@ -2011,7 +2011,7 @@ def create_api_app():
     def admin_support_take():
         if request.method == "OPTIONS":
             return ("", 204)
-        auth, error = require_role("admin")
+        auth, error = require_role("moderator")
         if error:
             return error
         body = request.get_json(silent=True) or {}
@@ -2048,7 +2048,7 @@ def create_api_app():
     def admin_support():
         if request.method == "OPTIONS":
             return ("", 204)
-        auth, error = require_role("admin")
+        auth, error = require_role("moderator")
         if error:
             return error
         body = request.get_json(silent=True) or {}
@@ -2186,7 +2186,7 @@ def create_api_app():
     def admin_news():
         if request.method == "OPTIONS":
             return ("", 204)
-        auth, error = require_role("owner")
+        auth, error = require_role("deputy_owner")
         if error:
             return error
         message = str((request.get_json(silent=True) or {}).get("message", "")).strip()
@@ -3292,7 +3292,7 @@ def create_api_app():
             return error
         actor, role = auth
         if request.method == "POST":
-            if role != "owner":
+            if role not in ("owner", "deputy_owner"):
                 return jsonify({"error": "owner_only"}), 403
             body = request.get_json(silent=True) or {}
             code = str(body.get("code", "")).strip().lower()
@@ -3333,7 +3333,7 @@ def create_api_app():
             return error
         actor, role = auth
         if request.method == "POST":
-            if role != "owner":
+            if role not in ("owner", "deputy_owner", "senior_admin"):
                 return jsonify({"error": "owner_only"}), 403
             body = request.get_json(silent=True) or {}
             code = str(body.get("code", "")).strip().upper()
@@ -3374,7 +3374,7 @@ def create_api_app():
         if error:
             return error
         _, role = auth
-        if role != "owner":
+        if role not in ("owner", "deputy_owner", "senior_admin"):
             return jsonify({"error": "owner_only"}), 403
         with db_connection() as connection:
             connection.execute("UPDATE promo_codes SET active = 0 WHERE code = ?", (code.upper(),))
