@@ -2687,6 +2687,7 @@ def create_api_app():
                            status, enabled, priority, created_at, updated_at,
                            CASE WHEN heartbeat_token_hash != '' THEN 1 ELSE 0 END AS heartbeat_configured,
                            last_seen_at, last_latency_ms, host, port,
+                           reality_public_key, reality_sni, reality_short_id,
                            CASE WHEN reality_public_key != '' AND reality_sni != '' AND reality_short_id != '' THEN 1 ELSE 0 END AS vless_configured
                     FROM server_nodes ORDER BY priority ASC, id ASC
                 """).fetchall()
