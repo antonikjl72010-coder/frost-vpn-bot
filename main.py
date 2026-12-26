@@ -2986,6 +2986,74 @@ async def moderate_group_message(update: Update, context: ContextTypes.DEFAULT_T
         parse_mode=ParseMode.HTML,
     )
 
+async def subscription_monitor(application):
+    """Expire demo records and send at most one reminder per expiry."""
+    while True:
+        try:
+            now = datetime.now(timezone.utc)
+            with db_connection() as connection:
+                rows = connection.execute(
+                    "SELECT user_id, expires_at FROM users WHERE active=1 AND expires_at IS NOT NULL"
+                ).fetchall()
+            for row in rows:
+                try:
+                    expiry = datetime.fromisoformat(row["expires_at"])
+                    if expiry.tzinfo is None:
+                        expiry = expiry.replace(tzinfo=timezone.utc)
+                except (ValueError, TypeError):
+                    continue
+                remaining = (expiry - now).total_seconds()
+                if remaining > 86400:
+                    continue
+                kind = "expired" if remaining <= 0 else "reminder"
+                with db_connection() as connection:
+                    # Recheck the record under the write lock: it may have been extended.
+                    connection.execute("BEGIN IMMEDIATE")
+                    current = connection.execute(
+                        "SELECT active, expires_at FROM users WHERE user_id=?", (row["user_id"],)
+                    ).fetchone()
+                    if not current or not current["active"] or current["expires_at"] != row["expires_at"]:
+                        continue
+                    connection.execute("""
+                        CREATE TABLE IF NOT EXISTS subscription_events (
+                            user_id INTEGER NOT NULL, expires_at TEXT NOT NULL,
+                            kind TEXT NOT NULL, PRIMARY KEY(user_id, expires_at, kind)
+                        )
+                    """)
+                    inserted = connection.execute(
+                        "INSERT OR IGNORE INTO subscription_events VALUES (?,?,?)",
+                        (row["user_id"], row["expires_at"], kind)
+                    ).rowcount
+                    if not inserted:
+                        continue
+                    if kind == "expired":
+                        connection.execute("UPDATE users SET active=0 WHERE user_id=?", (row["user_id"],))
+                if kind == "expired":
+                    title = "Тестовая подписка завершена"
+                    message = "Срок тестовой записи FrostVPN истёк. Запись отключена."
+                else:
+                    title = "Скоро закончится тестовая подписка"
+                    message = "До окончания тестовой записи FrostVPN осталось менее 24 часов."
+                await send_user_notification(application.bot, row["user_id"], "subscription", title, message)
+        except Exception as error:
+            print(f"Subscription monitor error: {error}")
+        await asyncio.sleep(60)
+
+
+async def start_subscription_monitor(application):
+    application.bot_data["subscription_monitor"] = asyncio.create_task(subscription_monitor(application))
+
+
+async def stop_subscription_monitor(application):
+    task = application.bot_data.get("subscription_monitor")
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 def main():
     """Initialize storage and start the Telegram bot."""
     if not BOT_TOKEN:
@@ -2996,7 +3064,7 @@ def main():
     with db_connection() as c:
         ensure_ticket_claims(c)
 
-    application = Application.builder().token(BOT_TOKEN).build()
+    application = Application.builder().token(BOT_TOKEN).post_init(start_subscription_monitor).post_stop(stop_subscription_monitor).build()
     application.add_handler(CommandHandler("reply", support_reply))
     application.add_handler(CommandHandler("rules", rules_command))
     application.add_handler(CommandHandler("warnings", warnings_command))
