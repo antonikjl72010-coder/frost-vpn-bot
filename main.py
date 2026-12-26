@@ -1161,6 +1161,7 @@ def create_api_app():
                 "online": sum(1 for item in servers if item["status"] == "online"),
                 "offline": sum(1 for item in servers if item["status"] == "offline"),
                 "maintenance": sum(1 for item in servers if item["status"] == "maintenance"),
+                "not_configured": sum(1 for item in servers if item["status"] == "not_configured"),
             },
             "servers": servers,
             "checked_at": int(time.time()),
