@@ -370,6 +370,10 @@ def init_db():
                 (code, country_code, country_name, city, flag, region, kind, status, enabled, priority, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, 'not_configured', 1, ?, ?, ?)
         """, [(*row, seed_now, seed_now) for row in server_seed])
+        connection.executemany(
+            "UPDATE server_nodes SET kind=?, enabled=1, priority=?, updated_at=? WHERE code=?",
+            [(row[6], row[7], seed_now, row[0]) for row in server_seed],
+        )
 
         connection.execute("""
             CREATE TABLE IF NOT EXISTS frost_accounts (
