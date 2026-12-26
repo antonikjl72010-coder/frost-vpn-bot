@@ -350,6 +350,17 @@ def init_db():
             )
         """)
         connection.execute("CREATE INDEX IF NOT EXISTS idx_server_nodes_public ON server_nodes(enabled, priority, id)")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS server_node_sync (
+                node_code TEXT PRIMARY KEY,
+                last_sync_at TEXT NOT NULL DEFAULT '',
+                last_sync_ok INTEGER NOT NULL DEFAULT 0,
+                synced_clients INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT NOT NULL DEFAULT '',
+                agent_version TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            )
+        """)
         server_columns = {row["name"] for row in connection.execute("PRAGMA table_info(server_nodes)").fetchall()}
         server_kind_migration = "kind" not in server_columns
         if server_kind_migration:
@@ -1203,6 +1214,46 @@ def create_api_app():
             "generated_at": now_text,
             "clients": clients,
         }), 200
+
+    @api.route("/internal/server/sync-status", methods=["POST", "OPTIONS"])
+    def server_sync_status():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        code = body.get("code")
+        token = request.headers.get("X-Frost-Node-Token", "")
+        ok = body.get("ok")
+        count = body.get("synced_clients", 0)
+        error_text = body.get("error", "")
+        version = body.get("agent_version", "")
+        if (not isinstance(code, str) or not code or not isinstance(token, str) or not token
+                or not isinstance(ok, bool) or type(count) is not int or not 0 <= count <= 100000
+                or not isinstance(error_text, str) or not isinstance(version, str)):
+            return jsonify({"error": "invalid_sync_report"}), 400
+        with db_connection() as connection:
+            node = connection.execute(
+                "SELECT id, heartbeat_token_hash FROM server_nodes WHERE code=?", (code,)
+            ).fetchone()
+            if not node or not node["heartbeat_token_hash"]:
+                return jsonify({"error": "node_not_enrolled"}), 401
+            supplied_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(supplied_hash, node["heartbeat_token_hash"]):
+                return jsonify({"error": "invalid_node_credentials"}), 401
+            now = datetime.now(timezone.utc).isoformat()
+            safe_error = " ".join(error_text.split())[:300] if not ok else ""
+            connection.execute("""
+                INSERT INTO server_node_sync
+                    (node_code,last_sync_at,last_sync_ok,synced_clients,last_error,agent_version,updated_at)
+                VALUES (?,?,?,?,?,?,?)
+                ON CONFLICT(node_code) DO UPDATE SET
+                    last_sync_at=excluded.last_sync_at,
+                    last_sync_ok=excluded.last_sync_ok,
+                    synced_clients=excluded.synced_clients,
+                    last_error=excluded.last_error,
+                    agent_version=excluded.agent_version,
+                    updated_at=excluded.updated_at
+            """, (code, now, int(ok), count, safe_error, version[:32], now))
+        return jsonify({"ok": True, "recorded_at": now}), 200
 
     @api.route("/internal/server/heartbeat", methods=["POST", "OPTIONS"])
     def server_heartbeat():
@@ -2748,8 +2799,14 @@ def create_api_app():
                            CASE WHEN heartbeat_token_hash != '' THEN 1 ELSE 0 END AS heartbeat_configured,
                            last_seen_at, last_latency_ms, host, port,
                            reality_public_key, reality_sni, reality_short_id,
-                           CASE WHEN reality_public_key != '' AND reality_sni != '' AND reality_short_id != '' THEN 1 ELSE 0 END AS vless_configured
-                    FROM server_nodes ORDER BY priority ASC, id ASC
+                           CASE WHEN reality_public_key != '' AND reality_sni != '' AND reality_short_id != '' THEN 1 ELSE 0 END AS vless_configured,
+                           sync.last_sync_at, COALESCE(sync.last_sync_ok, 0) AS last_sync_ok,
+                           COALESCE(sync.synced_clients, 0) AS synced_clients,
+                           COALESCE(sync.last_error, '') AS sync_error,
+                           COALESCE(sync.agent_version, '') AS agent_version
+                    FROM server_nodes
+                    LEFT JOIN server_node_sync sync ON sync.node_code=server_nodes.code
+                    ORDER BY priority ASC, id ASC
                 """).fetchall()
             return jsonify({"servers": [dict(row) for row in rows]}), 200
 
@@ -2885,8 +2942,14 @@ def create_api_app():
                        status, enabled, priority, created_at, updated_at,
                        CASE WHEN heartbeat_token_hash != '' THEN 1 ELSE 0 END AS heartbeat_configured,
                        last_seen_at, last_latency_ms, host, port,
-                       CASE WHEN reality_public_key != '' AND reality_sni != '' AND reality_short_id != '' THEN 1 ELSE 0 END AS vless_configured
-                FROM server_nodes WHERE id=?
+                       CASE WHEN reality_public_key != '' AND reality_sni != '' AND reality_short_id != '' THEN 1 ELSE 0 END AS vless_configured,
+                       sync.last_sync_at, COALESCE(sync.last_sync_ok, 0) AS last_sync_ok,
+                       COALESCE(sync.synced_clients, 0) AS synced_clients,
+                       COALESCE(sync.last_error, '') AS sync_error,
+                       COALESCE(sync.agent_version, '') AS agent_version
+                FROM server_nodes
+                LEFT JOIN server_node_sync sync ON sync.node_code=server_nodes.code
+                WHERE server_nodes.id=?
             """, (server_id,)).fetchone()
         return jsonify({"ok": True, "server": dict(updated)}), 200
 
