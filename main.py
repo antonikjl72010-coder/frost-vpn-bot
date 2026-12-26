@@ -604,45 +604,72 @@ def init_db():
 
 
 
-def build_welcome_text(first_name):
-    """Build the FrostVPN Bot 9.2 welcome screen."""
+def build_garland_line(frame=0):
+    """Return one phase of the moving, colorful welcome-screen garland."""
+    bulbs = ("🔴", "🟡", "🟢", "🔵", "🟣", "🟠", "🔴", "🟡")
+    dim = "⚫"
+    return "      " + "─".join(
+        bulbs[(index - frame) % len(bulbs)] if index == frame % len(bulbs) else dim
+        for index in range(len(bulbs))
+    )
+
+
+def build_welcome_text(first_name, garland_frame=0):
+    """Build the FrostVPN Bot 9.2 welcome screen with an animated garland."""
     return (
-        "╭━━━━━━━━━━━━━━━━━━━━━━━━━━━━╮\n"
-        "       ❄️ <b>FROSTVPN BOT 9.2</b>\n"
-        "       <i>WINTER • CONTROL CENTER</i>\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        f"👋 Привет, <b>{first_name}</b>!\n"
-        "Добро пожаловать в FrostVPN — единую экосистему Telegram-бота "
+        "╭━━━━━━━━━━━━━━━━━━━━━━━━━━━━╮\\n"
+        "       ❄️ <b>FROSTVPN BOT 9.2</b>\\n"
+        + build_garland_line(garland_frame) + "\\n"
+        "       <i>WINTER • CONTROL CENTER</i>\\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\\n\\n"
+        + f"👋 Привет, <b>{first_name}</b>!\\n"
+        + "Добро пожаловать в FrostVPN — единую экосистему Telegram-бота "
         "и Mini App. Здесь ты можешь изучать возможности проекта, "
-        "управлять демонстрационным профилем и следить за обновлениями. ❄️\n\n"
-        "╭────── 🧊 <b>ТВОЙ FROSTVPN</b> ──────╮\n\n"
-        "💎 <b>Тарифы и подписки</b>\n"
-        "Каталог планов и информация о тестовой подписке.\n\n"
-        "🧩 <b>Frost Custom</b>\n"
-        "Настрой демонстрационный тариф под себя.\n\n"
-        "👤 <b>Личный кабинет</b>\n"
-        "Профиль, Frost ID и данные аккаунта.\n\n"
-        "🏆 <b>Frost Community</b>\n"
-        "Уровни, задания, баллы и реферальная программа.\n\n"
-        "🎁 <b>Бонусы и розыгрыши</b>\n"
-        "Следи за активностями и участвуй в жизни сообщества.\n\n"
-        "💬 <b>Поддержка</b>\n"
-        "Создавай обращения через центр поддержки Mini App.\n\n"
-        "📰 <b>Новости проекта</b>\n"
-        "Смотри историю релизов и последние изменения.\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        "✨ <b>ВЕРСИЯ 9.2</b>\n"
+        "управлять демонстрационным профилем и следить за обновлениями. ❄️\\n\\n"
+        "╭────── 🧊 <b>ТВОЙ FROSTVPN</b> ──────╮\\n\\n"
+        "💎 <b>Тарифы и подписки</b>\\n"
+        "Каталог планов и информация о тестовой подписке.\\n\\n"
+        "🧩 <b>Frost Custom</b>\\n"
+        "Настрой демонстрационный тариф под себя.\\n\\n"
+        "👤 <b>Личный кабинет</b>\\n"
+        "Профиль, Frost ID и данные аккаунта.\\n\\n"
+        "🏆 <b>Frost Community</b>\\n"
+        "Уровни, задания, баллы и реферальная программа.\\n\\n"
+        "🎁 <b>Бонусы и розыгрыши</b>\\n"
+        "Следи за активностями и участвуй в жизни сообщества.\\n\\n"
+        "💬 <b>Поддержка</b>\\n"
+        "Создавай обращения через центр поддержки Mini App.\\n\\n"
+        "📰 <b>Новости проекта</b>\\n"
+        "Смотри историю релизов и последние изменения.\\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\\n\\n"
+        "✨ <b>ВЕРСИЯ 9.2</b>\\n"
         "Обновлённое приветствие и главное меню, более понятная "
-        "навигация и быстрый доступ к ключевым разделам FrostVPN.\n\n"
-        "╭────── ⚠️ <b>ВАЖНО</b> ──────╮\n"
+        "навигация и быстрый доступ к ключевым разделам FrostVPN.\\n\\n"
+        "╭────── ⚠️ <b>ВАЖНО</b> ──────╮\\n"
         "Проект находится в демонстрационной стадии. Реальное "
         "VPN-подключение и приём платежей пока не настроены. "
-        "Тестовые записи и каталог тарифов не предоставляют VPN-доступ.\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        "💚 <b>Спасибо, что ты с FrostVPN!</b>\n"
-        "<i>Your privacy. Your control. Your experience.</i>\n\n"
+        "Тестовые записи и каталог тарифов не предоставляют VPN-доступ.\\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\\n\\n"
+        "💚 <b>Спасибо, что ты с FrostVPN!</b>\\n"
+        "<i>Your privacy. Your control. Your experience.</i>\\n\\n"
         "👇 <b>Выбери нужный раздел в меню ниже.</b>"
     )
+
+
+async def animate_welcome_garland(message, first_name, reply_markup):
+    """Animate the garland briefly by safely editing the same welcome message."""
+    for frame in range(1, 7):
+        await asyncio.sleep(1.2)
+        try:
+            await message.edit_text(
+                build_welcome_text(first_name, frame),
+                parse_mode=ParseMode.HTML,
+                reply_markup=reply_markup,
+            )
+        except Exception as error:
+            # Telegram may reject an edit if the message was changed or removed.
+            print(f"Welcome garland animation stopped: {error}")
+            return
 
 
 def main_menu_keyboard():
@@ -691,11 +718,15 @@ async def start(
     if update.effective_user:
         community_referral(update.effective_user.id, context.args)
     first_name = escape(update.effective_user.first_name if update.effective_user else "друг")
-    welcome = build_welcome_text(first_name)
-    await update.message.reply_text(
-        welcome,
+    keyboard = main_menu_keyboard()
+    welcome_message = await update.message.reply_text(
+        build_welcome_text(first_name),
         parse_mode=ParseMode.HTML,
-        reply_markup=main_menu_keyboard(),
+        reply_markup=keyboard,
+    )
+    context.application.create_task(
+        animate_welcome_garland(welcome_message, first_name, keyboard),
+        name="welcome-garland-animation",
     )
 
 
