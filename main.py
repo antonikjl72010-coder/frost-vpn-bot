@@ -1596,10 +1596,14 @@ def create_api_app():
             return jsonify(error="invalid_or_expired_init_data"), 401
         body = request.get_json(silent=True) or {}
         action = str(body.get("action", "")).strip()
+
         if action == "list":
             with db_connection() as c:
                 ensure_support_message_schema(c)
-                rows = c.execute("SELECT id, message, created_at, reply, replied_at, status FROM support_tickets WHERE user_id=? ORDER BY id DESC LIMIT 30", (user["id"],)).fetchall()
+                rows = c.execute(
+                    "SELECT id, message, created_at, reply, replied_at, status FROM support_tickets WHERE user_id=? ORDER BY id DESC LIMIT 30",
+                    (user["id"],),
+                ).fetchall()
                 tickets = []
                 for row in rows:
                     item = dict(row)
@@ -1611,6 +1615,7 @@ def create_api_app():
                     ]
                     tickets.append(item)
             return jsonify(tickets=tickets)
+
         if action == "reply":
             try:
                 ticket = int(body.get("ticket", 0))
@@ -1621,24 +1626,81 @@ def create_api_app():
                 return jsonify(error="message_length"), 400
             now = datetime.now(timezone.utc).isoformat()
             with db_connection() as c:
+                ensure_support_message_schema(c)
+                row = c.execute(
+                    "SELECT id, status FROM support_tickets WHERE id=? AND user_id=?",
+                    (ticket, user["id"]),
+                ).fetchone()
+                if not row:
+                    return jsonify(error="ticket_not_found"), 404
+                if row["status"] == "closed":
+                    return jsonify(error="ticket_closed"), 409
+                c.execute(
+                    "INSERT INTO support_ticket_messages(ticket_id,sender_type,sender_id,message,created_at) VALUES(?,'user',?,?,?)",
+                    (ticket, user["id"], answer, now),
+                )
+                c.execute("UPDATE support_tickets SET status='in_progress' WHERE id=?", (ticket,))
+            destination = os.getenv("FROST_SUPPORT_CHAT_ID") or os.getenv("FROST_OWNER_ID")
+            if destination:
+                try:
+                    payload = {
+                        "chat_id": destination,
+                        "text": f"❄️ FrostVPN · Ответ пользователя в тикете #{ticket}\n\n👤 ID: {user['id']}\n💬 {answer}",
+                    }
+                    req = URLRequest(
+                        "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage",
+                        data=json.dumps(payload).encode(),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urlopen(req, timeout=12) as response:
+                        if not json.loads(response.read()).get("ok"):
+                            raise RuntimeError("delivery")
+                except Exception:
+                    return jsonify(error="delivery_failed"), 502
+            return jsonify(ok=True, ticket=ticket)
+
+        message = str(body.get("message", "")).strip()
+        if not 5 <= len(message) <= 1500:
+            return jsonify(error="message_length"), 400
+        destination = os.getenv("FROST_SUPPORT_CHAT_ID") or os.getenv("FROST_OWNER_ID")
+        if not destination or not BOT_TOKEN:
+            return jsonify(error="support_not_configured"), 503
+        now = datetime.now(timezone.utc).isoformat()
+        with db_connection() as c:
             ensure_support_message_schema(c)
-            recent = c.execute("SELECT COUNT(*) FROM support_tickets WHERE user_id=? AND created_at>?", (user["id"], (datetime.now(timezone.utc)-timedelta(minutes=10)).isoformat())).fetchone()[0]
+            recent = c.execute(
+                "SELECT COUNT(*) FROM support_tickets WHERE user_id=? AND created_at>?",
+                (user["id"], (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()),
+            ).fetchone()[0]
             if recent >= 3:
                 return jsonify(error="rate_limited"), 429
-            ticket = c.execute("INSERT INTO support_tickets(user_id,message,created_at) VALUES(?,?,?)", (user["id"], message, now)).lastrowid
+            ticket = c.execute(
+                "INSERT INTO support_tickets(user_id,message,created_at) VALUES(?,?,?)",
+                (user["id"], message, now),
+            ).lastrowid
             c.execute(
                 "INSERT INTO support_ticket_messages(ticket_id,sender_type,sender_id,message,created_at) VALUES(?,'user',?,?,?)",
                 (ticket, user["id"], message, now),
             )
         try:
-            payload = {"chat_id": destination, "text": f"❄️ FROSTVPN  /  ЦЕНТР ПОДДЕРЖКИ\n╭━━━━━━━━━━━━━━━━━━╮\n   🆕  НОВАЯ ЗАЯВКА  #{ticket}\n╰━━━━━━━━━━━━━━━━━━╯\n\n👤  Пользователь: {user['id']}\n\n💬  Сообщение:\n{message}\n\n🟠  Статус: ожидает администратора\n🔔  Требуется ответ команды"}
-            req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
+            payload = {
+                "chat_id": destination,
+                "text": f"❄️ FROSTVPN  /  ЦЕНТР ПОДДЕРЖКИ\n╭━━━━━━━━━━━━━━━━━━╮\n   🆕  НОВАЯ ЗАЯВКА  #{ticket}\n╰━━━━━━━━━━━━━━━━━━╯\n\n👤  Пользователь: {user['id']}\n\n💬  Сообщение:\n{message}\n\n🟠  Статус: ожидает администратора\n🔔  Требуется ответ команды",
+            }
+            req = URLRequest(
+                "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage",
+                data=json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
             with urlopen(req, timeout=12) as response:
                 if not json.loads(response.read()).get("ok"):
                     raise RuntimeError("delivery")
         except Exception:
             return jsonify(error="delivery_failed", ticket=ticket), 502
         return jsonify(ok=True, ticket=ticket)
+
 
     @api.route("/webapp/presence", methods=["POST", "OPTIONS"])
     def presence():
