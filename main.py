@@ -1846,6 +1846,7 @@ def create_api_app():
                 "points": count("SELECT COALESCE(SUM(points),0) FROM community_users"),
                 "open_draws": count("SELECT COUNT(*) FROM giveaways WHERE status='open'"),
                 "finished_draws": count("SELECT COUNT(*) FROM giveaways WHERE status='finished'"),
+                "cancelled_draws": count("SELECT COUNT(*) FROM giveaways WHERE status='cancelled'"),
             }
             rows = c.execute("SELECT id,prize,winners_count,status,created_at,ends_at FROM giveaways ORDER BY id DESC LIMIT 20").fetchall()
         return jsonify({"stats": stats, "giveaways": [dict(r) for r in rows]})
