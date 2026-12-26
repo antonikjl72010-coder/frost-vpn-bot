@@ -1905,9 +1905,9 @@ def create_api_app():
             return jsonify(error="invalid_message"), 400
         destination = os.getenv("FROST_ADMIN_NEWS_CHAT_ID")
         if not destination:
-            return jsonify(error="news_channel_not_configured"), 503
+            return jsonify(error="public_news_channel_not_configured"), 503
         try:
-            payload = {"chat_id": destination, "text": "📢 FrostVPN · Новости администрации\n\n" + message}
+            payload = {"chat_id": destination, "text": "📢 FrostVPN · Официальные новости\n\n" + message}
             req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
             with urlopen(req, timeout=12) as response:
                 if not json.loads(response.read()).get("ok"):
@@ -1917,7 +1917,7 @@ def create_api_app():
 
     @api.route("/api/chatgpt/publish-news", methods=["POST", "OPTIONS"])
     def chatgpt_publish_news():
-        """Publish an explicitly approved admin-channel post from an authenticated integration."""
+        """Publish an explicitly approved public-channel post from an authenticated integration."""
         if request.method == "OPTIONS":
             return ("", 204)
 
@@ -1929,7 +1929,7 @@ def create_api_app():
 
         if not BOT_TOKEN:
             return jsonify(error="bot_token_missing"), 503
-        destination = os.getenv("FROST_ADMIN_NEWS_CHAT_ID", "").strip()
+        destination = os.getenv("FROST_PUBLIC_NEWS_CHAT_ID", "").strip()
         if not destination:
             return jsonify(error="news_channel_not_configured"), 503
 
