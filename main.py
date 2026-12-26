@@ -538,7 +538,7 @@ async def menu_callback(
         lines = []
         for entry in entries:
             lines.append(f"🆕 <b>{escape(entry['title'])}</b> · <code>{escape(entry['date'])}</code>")
-            lines.extend(f"• {escape(item)}" for item in entry["items"])
+            lines.extend(f"• {escape(str(item))}" for item in entry.get("items", []))
             lines.append("")
         message = (
             "🆕 <b>ЧТО НОВОГО В FROSTVPN</b>\n"
