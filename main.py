@@ -303,6 +303,28 @@ def init_db():
             )
             """
         )
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS frost_accounts (
+                user_id INTEGER PRIMARY KEY,
+                frost_id TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS frost_user_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_frost_user_events
+            ON frost_user_events(user_id, id DESC)
+        """)
 
         columns = {
             row["name"]
