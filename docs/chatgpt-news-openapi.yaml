@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: FrostVPN News Publishing API
   version: 1.0.0
-  description: Publishes an administrator news message to the configured FrostVPN Telegram channel.
+  description: Publishes an public news message to the configured FrostVPN Telegram channel.
 servers:
   - url: https://1qg9fygzyg.apps.bot-hosting.cloud
     description: FrostVPN backend on Bot-Hosting
@@ -11,7 +11,7 @@ paths:
     post:
       operationId: publishFrostVPNNews
       summary: Publish a news post to the FrostVPN Telegram channel
-      description: Sends the supplied message to the configured administrator news channel. Requires the private publishing token.
+      description: Sends the supplied message to the configured public news channel. Requires the private publishing token.
       security:
         - bearerAuth: []
       requestBody:
