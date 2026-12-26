@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "8.0"
+APP_VERSION = "9.0"
 
 
 @contextmanager
@@ -588,10 +588,10 @@ def init_db():
 
 
 def build_welcome_text(first_name):
-    """Build the FrostVPN Bot 7.0 welcome screen."""
+    """Build the FrostVPN Bot 9.0 welcome screen."""
     return (
         "╭━━━━━━━━━━━━━━━━━━━━━━━━━━━━╮\n"
-        "       ❄️ <b>FROSTVPN BOT 7.0</b>\n"
+        "       ❄️ <b>FROSTVPN BOT 9.0</b>\n"
         "       <i>WINTER • CONTROL CENTER</i>\n"
         "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
         f"👋 Привет, <b>{first_name}</b>!\n"
@@ -614,7 +614,7 @@ def build_welcome_text(first_name):
         "📰 <b>Новости проекта</b>\n"
         "Смотри историю релизов и последние изменения.\n"
         "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        "✨ <b>ВЕРСИЯ 7.0</b>\n"
+        "✨ <b>ВЕРСИЯ 9.0</b>\n"
         "Обновлённое приветствие и главное меню, более понятная "
         "навигация и быстрый доступ к ключевым разделам FrostVPN.\n\n"
         "╭────── ⚠️ <b>ВАЖНО</b> ──────╮\n"
@@ -629,7 +629,7 @@ def build_welcome_text(first_name):
 
 
 def main_menu_keyboard():
-    """Compact, clearly grouped navigation for FrostVPN Bot 7.0."""
+    """Compact, clearly grouped navigation for FrostVPN Bot 9.0."""
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("❄️ ОТКРЫТЬ FROSTVPN MINI APP", web_app=WebAppInfo(url=APP_URL))],
         [InlineKeyboardButton("💎 Тарифы", callback_data="menu:subscription"),
@@ -743,7 +743,7 @@ async def menu_callback(
     elif section == "about":
         message = (
             "ℹ️ <b>О FROSTVPN</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "FrostVPN Bot 7.0 — Telegram-бот и Mini App в единой экосистеме.\n\n"
+            "FrostVPN Bot 9.0 — Telegram-бот и Mini App в единой экосистеме.\n\n"
             "Каталог тарифов, конструктор, профиль и поддержка доступны в интерфейсе.\n\n"
             "🧪 Сейчас проект работает в демонстрационном режиме. "
             "VPN-сервер не подключён, реальные платежи отключены."
@@ -1135,11 +1135,29 @@ def create_api_app():
     def health():
         if request.method == "OPTIONS":
             return ("", 204)
-        return jsonify({
-            "status": "ok",
+
+        database_status = "online"
+        try:
+            with db_connection() as connection:
+                connection.execute("SELECT 1").fetchone()
+        except Exception:
+            database_status = "offline"
+
+        overall_status = "ok" if database_status == "online" else "degraded"
+        payload = {
+            "status": overall_status,
             "service": "FrostVPN API",
+            "version": APP_VERSION,
+            "mode": "demo",
+            "checks": {
+                "api": "online",
+                "database": database_status,
+                "telegram_bot": "configured" if BOT_TOKEN else "not_configured",
+                "vpn_server": "not_connected",
+            },
             "vpn_server": "not_connected",
-        }), 200
+        }
+        return jsonify(payload), 200 if overall_status == "ok" else 503
 
     def admin_authorized():
         """Check the admin token without exposing it in responses."""
