@@ -1,0 +1,22 @@
+[Unit]
+Description=FrostVPN Node Agent
+After=network-online.target xray.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/frostvpn-agent
+EnvironmentFile=/etc/frostvpn/node.env
+ExecStart=/usr/bin/python3 /opt/frostvpn-agent/node_agent.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/etc/xray /var/backups
+
+[Install]
+WantedBy=multi-user.target
