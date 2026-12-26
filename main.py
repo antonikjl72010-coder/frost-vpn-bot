@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "6.1"
+APP_VERSION = "6.2"
 
 
 @contextmanager
@@ -2375,9 +2375,46 @@ def create_api_app():
                 connection.execute(
                     "UPDATE users SET active=1, expires_at=? WHERE user_id=?", (expiry, user_id)
                 )
+            elif action == "set_plan":
+                plan_code = str(body.get("plan", "")).strip()
+                try:
+                    days = int(body.get("days", 0))
+                    quota_gb = int(body.get("quota_gb", 0))
+                except (TypeError, ValueError):
+                    return jsonify({"error": "invalid_subscription_values"}), 400
+                if not plan_code:
+                    return jsonify({"error": "plan_not_found_or_inactive"}), 400
+                if days < 1 or days > 365:
+                    return jsonify({"error": "days_out_of_range"}), 400
+                if quota_gb < 1 or quota_gb > 10000:
+                    return jsonify({"error": "quota_out_of_range"}), 400
+                plan_row = connection.execute(
+                    "SELECT code, title FROM subscription_plans WHERE code=? AND active=1",
+                    (plan_code,),
+                ).fetchone()
+                if plan_row is None:
+                    return jsonify({"error": "plan_not_found_or_inactive"}), 404
+                started_at = now.isoformat()
+                expires_at = (now + timedelta(days=days)).isoformat()
+                connection.execute(
+                    """
+                    UPDATE users
+                    SET active=1, plan=?, started_at=?, expires_at=?, quota_gb=?,
+                        used_bytes=0, bonus_gb=0, bonus_month=NULL,
+                        last_reset_month=?
+                    WHERE user_id=?
+                    """,
+                    (plan_code, started_at, expires_at, quota_gb, now.strftime("%Y-%m"), user_id),
+                )
             else:
                 return jsonify({"error": "unknown_action"}), 400
-            details = json.dumps({"action": action, "actor": actor["id"], "role": role}, ensure_ascii=False)
+            details = json.dumps({
+                "action": action,
+                "actor": actor["id"],
+                "role": role,
+                **({"plan": plan_code, "days": days, "quota_gb": quota_gb,
+                    "usage_reset": True, "bonuses_reset": True} if action == "set_plan" else {}),
+            }, ensure_ascii=False)
             connection.execute(
                 "INSERT INTO admin_audit (action,user_id,details,created_at) VALUES (?,?,?,?)",
                 (action, user_id, details, now.isoformat())
