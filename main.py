@@ -180,6 +180,34 @@ async def send_user_notification(bot, user_id, category, title, message):
             print(f"Telegram notification failed for user {user_id}: {error}")
 
 
+def expire_pending_test_payments(connection, now=None):
+    """Expire demo-only orders after ten minutes and notify their owners."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now_text = now.isoformat()
+    rows = connection.execute("""
+        SELECT id,user_id,payment_ref,expires_at
+        FROM test_payments
+        WHERE status='pending' AND expires_at IS NOT NULL AND expires_at <= ?
+    """, (now_text,)).fetchall()
+    for payment in rows:
+        updated = connection.execute("""
+            UPDATE test_payments
+            SET status='expired', updated_at=?
+            WHERE id=? AND status='pending'
+        """, (now_text, payment["id"]))
+        if updated.rowcount:
+            queue_user_notification(
+                connection, payment["user_id"], "payment",
+                "⌛ Срок демо-заказа истёк",
+                f"Заказ {payment['payment_ref']} автоматически закрыт: прошло 10 минут. "
+                "Деньги не списывались, VPN-подписка не активировалась.",
+                now_text,
+            )
+    return len(rows)
+
+
 def send_role_change_notification(target_user_id, old_role, new_role, actor_id=None):
     """Send a private Telegram message when a FrostVPN team role changes."""
     if not BOT_TOKEN:
@@ -452,6 +480,14 @@ def init_db():
             connection.execute("ALTER TABLE test_payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'demo'")
         if "amount_stars" not in payment_columns:
             connection.execute("ALTER TABLE test_payments ADD COLUMN amount_stars INTEGER NOT NULL DEFAULT 0")
+        if "expires_at" not in payment_columns:
+            connection.execute("ALTER TABLE test_payments ADD COLUMN expires_at TEXT")
+        connection.execute("""
+            UPDATE test_payments
+            SET expires_at = datetime(created_at, '+10 minutes')
+            WHERE expires_at IS NULL
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_test_payments_expiry ON test_payments(status, expires_at)")
 
         connection.execute("""
             CREATE TABLE IF NOT EXISTS promo_codes (
@@ -2555,6 +2591,7 @@ def create_api_app():
         action = str(body.get("action", "list")).strip().lower()
         now = datetime.now(timezone.utc).isoformat()
         with db_connection() as connection:
+            expire_pending_test_payments(connection)
             if action == "cancel":
                 try:
                     payment_id = int(body.get("payment_id", 0))
@@ -2614,12 +2651,13 @@ def create_api_app():
                 if plan is None:
                     return jsonify({"error": "plan_not_found_or_inactive"}), 404
                 payment_ref = "TEST-" + secrets.token_hex(5).upper()
+                expires_at = (datetime.fromisoformat(now) + timedelta(minutes=10)).isoformat()
                 cursor = connection.execute("""
                     INSERT INTO test_payments
-                        (payment_ref,user_id,plan_code,plan_title,amount_rub,amount_stars,status,mode,created_at,updated_at,payment_method)
-                    VALUES (?,?,?,?,?,?,'pending','test_only',?,?,?)
+                        (payment_ref,user_id,plan_code,plan_title,amount_rub,amount_stars,status,mode,created_at,updated_at,payment_method,expires_at)
+                    VALUES (?,?,?,?,?,?,'pending','test_only',?,?,?,?)
                 """, (payment_ref,user["id"],plan["code"],plan["title"],
-                      int(plan["price_rub"]), int(plan["price_stars"]), now, now, payment_method))
+                      int(plan["price_rub"]), int(plan["price_stars"]), now, now, payment_method, expires_at))
                 queue_user_notification(
                     connection, user["id"], "payment", "❄️ Заказ оформлен!",
                     (
@@ -2642,13 +2680,14 @@ def create_api_app():
                     "amount_stars": int(plan["price_stars"]),
                     "payment_method": payment_method,
                     "status": "pending",
+                    "expires_at": expires_at,
                     "mode": "test_only",
                     "payment_message": "test_record_only_no_charge",
                 }), 201
 
             rows = connection.execute("""
                 SELECT id,payment_ref,plan_code,plan_title,amount_rub,amount_stars,status,
-                       mode,payment_method,created_at,updated_at
+                       mode,payment_method,created_at,updated_at,expires_at
                 FROM test_payments
                 WHERE user_id=?
                 ORDER BY id DESC LIMIT 100
@@ -2678,8 +2717,10 @@ def create_api_app():
             if user_id <= 0 or not plan_code:
                 return jsonify({"error": "user_and_plan_required"}), 400
             now = datetime.now(timezone.utc).isoformat()
+            expires_at = (datetime.fromisoformat(now) + timedelta(minutes=10)).isoformat()
             payment_ref = "TEST-" + secrets.token_hex(5).upper()
             with db_connection() as connection:
+                expire_pending_test_payments(connection)
                 user_row = connection.execute(
                     "SELECT user_id FROM users WHERE user_id=?", (user_id,)
                 ).fetchone()
@@ -2693,9 +2734,9 @@ def create_api_app():
                     return jsonify({"error": "plan_not_found_or_inactive"}), 404
                 cursor = connection.execute("""
                     INSERT INTO test_payments
-                        (payment_ref,user_id,plan_code,plan_title,amount_rub,status,mode,created_at,updated_at)
-                    VALUES (?,?,?,?,?,'pending','test_only',?,?)
-                """, (payment_ref,user_id,plan["code"],plan["title"],int(plan["price_rub"]),now,now))
+                        (payment_ref,user_id,plan_code,plan_title,amount_rub,status,mode,created_at,updated_at,expires_at)
+                    VALUES (?,?,?,?,?,'pending','test_only',?,?,?)
+                """, (payment_ref,user_id,plan["code"],plan["title"],int(plan["price_rub"]),now,now,expires_at))
                 payment_id = cursor.lastrowid
                 connection.execute(
                     "INSERT INTO admin_audit (action,user_id,details,created_at) VALUES (?,?,?,?)",
@@ -2717,9 +2758,10 @@ def create_api_app():
             return jsonify({"ok": True, "payment_id": payment_id, "payment_ref": payment_ref, "status": "pending", "mode": "test_only"}), 201
 
         with db_connection() as connection:
+            expire_pending_test_payments(connection)
             rows = connection.execute("""
                 SELECT p.id,p.payment_ref,p.user_id,p.plan_code,p.plan_title,p.amount_rub,
-                       p.status,p.mode,p.payment_method,p.created_at,p.updated_at,
+                       p.status,p.mode,p.payment_method,p.created_at,p.updated_at,p.expires_at,
                        t.username,t.first_name,t.last_name
                 FROM test_payments p
                 LEFT JOIN telegram_profiles t ON t.user_id=p.user_id
@@ -2750,6 +2792,7 @@ def create_api_app():
             return jsonify({"error": "invalid_payment_status"}), 400
         now = datetime.now(timezone.utc).isoformat()
         with db_connection() as connection:
+            expire_pending_test_payments(connection)
             payment = connection.execute(
                 "SELECT id,user_id,status,payment_ref FROM test_payments WHERE id=?",
                 (payment_id,),
