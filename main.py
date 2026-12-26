@@ -1898,6 +1898,22 @@ def create_api_app():
             rows = c.execute("SELECT id,prize,winners_count,status,created_at,ends_at FROM giveaways ORDER BY id DESC LIMIT 20").fetchall()
         return jsonify({"stats": stats, "giveaways": [dict(r) for r in rows]})
 
+    @api.route("/webapp/admin/diagnostics", methods=["POST", "OPTIONS"])
+    def webapp_admin_diagnostics():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        with db_connection() as c:
+            c.execute("SELECT 1").fetchone()
+            pending = c.execute("SELECT COUNT(*) FROM giveaways WHERE result_pending=1").fetchone()[0]
+            announcements = c.execute("SELECT COUNT(*) FROM giveaways WHERE announce_pending=1 AND status='open'").fetchone()[0]
+        return jsonify(database="ok", bot_configured=bool(BOT_TOKEN),
+                       giveaway_channel_configured=bool(os.getenv("FROST_GIVEAWAY_CHANNEL_ID", "").strip()),
+                       vpn_server="not_connected", payments="test_only",
+                       pending_results=pending, pending_announcements=announcements)
+
     @api.route("/webapp/admin/summary", methods=["POST", "OPTIONS"])
     def webapp_admin_summary():
         if request.method == "OPTIONS":
