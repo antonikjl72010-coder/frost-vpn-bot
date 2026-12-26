@@ -1,0 +1,55 @@
+openapi: 3.1.0
+info:
+  title: FrostVPN News Publishing API
+  version: 1.0.0
+  description: Publishes an administrator news message to the configured FrostVPN Telegram channel.
+servers:
+  - url: https://1qg9fygzyg.apps.bot-hosting.cloud
+    description: FrostVPN backend on Bot-Hosting
+paths:
+  /api/chatgpt/publish-news:
+    post:
+      operationId: publishFrostVPNNews
+      summary: Publish a news post to the FrostVPN Telegram channel
+      description: Sends the supplied message to the configured administrator news channel. Requires the private publishing token.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - message
+              properties:
+                message:
+                  type: string
+                  minLength: 1
+                  maxLength: 3500
+                  description: News text to publish.
+      responses:
+        "200":
+          description: Message successfully sent to Telegram.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  message_id:
+                    type: integer
+        "400":
+          description: Invalid or missing message.
+        "401":
+          description: Missing or invalid bearer token.
+        "500":
+          description: Telegram delivery is not configured or failed.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Token
