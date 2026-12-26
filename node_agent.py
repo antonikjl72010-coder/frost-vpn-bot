@@ -19,6 +19,7 @@ API_BASE = os.environ["FROST_API_URL"].rstrip("/")
 NODE_CODE = os.environ["FROST_NODE_CODE"]
 NODE_TOKEN = os.environ["FROST_NODE_TOKEN"]
 SERVICE_NAME = os.getenv("FROST_XRAY_SERVICE", "xray")
+AGENT_VERSION = "2.0"
 XRAY_BINARY = os.getenv("FROST_XRAY_BINARY", "xray")
 XRAY_CONFIG = os.getenv("FROST_XRAY_CONFIG", "")
 INBOUND_TAG = os.getenv("FROST_XRAY_INBOUND_TAG", "")
@@ -161,11 +162,26 @@ def apply_clients_to_xray(desired_clients):
             os.unlink(candidate_path)
 
 
+def report_sync(ok, synced_clients=0, error=""):
+    try:
+        api_post("/internal/server/sync-status", {
+            "code": NODE_CODE,
+            "ok": bool(ok),
+            "synced_clients": int(synced_clients),
+            "error": str(error)[:300],
+            "agent_version": AGENT_VERSION,
+        })
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as report_error:
+        print("FrostVPN sync status report failed:", report_error, flush=True)
+
+
 def sync_clients():
     if not XRAY_CONFIG:
         return False
     desired = fetch_desired_clients()
-    return apply_clients_to_xray(desired)
+    changed = apply_clients_to_xray(desired)
+    report_sync(True, len(desired))
+    return changed
 
 
 def send_heartbeat():
@@ -183,6 +199,7 @@ def main():
                     sync_clients()
                     last_sync = now
                 except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as error:
+                    report_sync(False, 0, error)
                     print("FrostVPN client sync failed:", error, flush=True)
             if xray_is_active():
                 try:
