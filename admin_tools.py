@@ -1,8 +1,12 @@
 """Admin tools for the Telegram bot."""
 import asyncio
+import json
+import os
 import secrets
 from datetime import datetime, timezone, timedelta
 from html import escape
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as K
 from telegram.constants import ParseMode
 from telegram.ext import CommandHandler, CallbackQueryHandler, filters
@@ -129,6 +133,93 @@ def register(app, db, owner_id):
             reply_markup=K([[B("✅ Опубликовать в канал",callback_data="admnews:yes:"+token),
                              B("❌ Отмена",callback_data="admnews:no:"+token)]])
         )
+    def generate_news_with_openai(topic, api_key, model):
+        """Generate a fact-conscious FrostVPN channel post with the OpenAI Responses API."""
+        payload = {
+            "model": model,
+            "instructions": (
+                "Ты редактор официального Telegram-канала FrostVPN. "
+                "Создай одну готовую публикацию на русском языке по теме пользователя. "
+                "Стиль: современный технологичный бренд, уверенный, дружелюбный, "
+                "аккуратные эмодзи и понятная структура. Не добавляй выдуманные даты, "
+                "цифры, ссылки, функции, тарифы или обещания. Не утверждай, что реальные "
+                "VPN-подключения, VPN-трафик или реальные платежи работают: FrostVPN "
+                "находится в демо-режиме, пока владелец проекта явно не сообщил обратное. "
+                "Верни только текст публикации, без пояснений и кавычек. До 2500 символов."
+            ),
+            "input": topic,
+            "max_output_tokens": 900,
+        }
+        request = Request(
+            "https://api.openai.com/v1/responses",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=45) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            detail = error.read().decode("utf-8", errors="replace")[:500]
+            raise RuntimeError(f"OpenAI API вернул ошибку HTTP {error.code}: {detail}") from error
+        except URLError as error:
+            raise RuntimeError("Не удалось подключиться к OpenAI API.") from error
+
+        result = data.get("output_text", "").strip()
+        if not result:
+            chunks = []
+            for item in data.get("output", []):
+                for part in item.get("content", []):
+                    if part.get("type") == "output_text" and part.get("text"):
+                        chunks.append(part["text"])
+            result = "\n".join(chunks).strip()
+        if not result:
+            raise RuntimeError("OpenAI API не вернул текст публикации.")
+        return result[:3500]
+
+    async def draftnews(update,context):
+        if not await allowed(update): return
+        topic = " ".join(context.args).strip()
+        if not topic or len(topic) > 1200:
+            await update.effective_message.reply_text(
+                "Использование: /draftnews тема новости\n"
+                "Например: /draftnews Расскажи о новом интерфейсе FrostVPN 7.0"
+            )
+            return
+        api_key = os.getenv("OPENAI_API_KEY", "").strip()
+        if not api_key:
+            await update.effective_message.reply_text(
+                "⚠️ Не задан OPENAI_API_KEY в переменных окружения Bot-Hosting."
+            )
+            return
+        model = os.getenv("FROST_OPENAI_MODEL", "gpt-4.1-mini").strip()
+        status = await update.effective_message.reply_text("✍️ Готовлю черновик новости FrostVPN…")
+        try:
+            msg = await asyncio.to_thread(generate_news_with_openai, topic, api_key, model)
+        except Exception as error:
+            print(f"FrostVPN AI news draft failed: {error}")
+            await status.edit_text(
+                "❌ Не удалось подготовить новость. Проверь настройки OpenAI API и логи хостинга."
+            )
+            return
+
+        chat_id = os.getenv("FROST_PUBLIC_NEWS_CHAT_ID", "").strip()
+        if not chat_id:
+            await status.edit_text("⚠️ Не задан FROST_PUBLIC_NEWS_CHAT_ID.")
+            return
+        uid = update.effective_user.id
+        token = secrets.token_hex(8)
+        context.bot_data.setdefault("admin_channel_news", {})[token] = (uid, msg, chat_id)
+        preview = "📰 Черновик новости FrostVPN (создан ИИ):\n\n" + msg
+        await status.edit_text(
+            preview,
+            reply_markup=K([[B("✅ Опубликовать в канал", callback_data="admnews:yes:"+token),
+                             B("❌ Отмена", callback_data="admnews:no:"+token)]])
+        )
+
     async def confirm_news(update,context):
         q=update.callback_query
         uid=q.from_user.id
@@ -160,8 +251,8 @@ def register(app, db, owner_id):
     
     async def helpadmin(update,context):
         if not await allowed(update): return
-        await update.effective_message.reply_text("🛡 Инструменты администратора\n/adminstats — статистика\n/finduser ID или @username — поиск\n/broadcast текст — рассылка с подтверждением\n/news текст — публикация новости в канал с подтверждением\n/adminlog — история этих действий")
-    for cmd,fn in (("admin",helpadmin),("adminstats",stats),("finduser",search),("broadcast",broadcast),("news",news),("adminlog",history)):
+        await update.effective_message.reply_text("🛡 Инструменты администратора\n/adminstats — статистика\n/finduser ID или @username — поиск\n/broadcast текст — рассылка с подтверждением\n/news текст — публикация готового текста в канал\n/draftnews тема — ИИ подготовит черновик новости с подтверждением\n/adminlog — история этих действий")
+    for cmd,fn in (("admin",helpadmin),("adminstats",stats),("finduser",search),("broadcast",broadcast),("news",news),("draftnews",draftnews),("adminlog",history)):
         app.add_handler(CommandHandler(cmd,fn,filters=filters.ChatType.PRIVATE))
     app.add_handler(CallbackQueryHandler(confirm,pattern=r"^admcast:(yes|no):[0-9a-f]+$"))
     app.add_handler(CallbackQueryHandler(confirm_news,pattern=r"^admnews:(yes|no):[0-9a-f]+$"))
