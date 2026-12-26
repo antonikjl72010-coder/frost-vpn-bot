@@ -258,7 +258,7 @@ def init_db():
         connection.execute("CREATE INDEX IF NOT EXISTS idx_test_payments_created ON test_payments(created_at DESC)")
         payment_columns = {row["name"] for row in connection.execute("PRAGMA table_info(test_payments)").fetchall()}
         if "payment_method" not in payment_columns:
-            connection.execute("ALTER TABLE test_payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'demo')
+            connection.execute("ALTER TABLE test_payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'demo'")
 
         connection.execute("""
             CREATE TABLE IF NOT EXISTS promo_codes (
