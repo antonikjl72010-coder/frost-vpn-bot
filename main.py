@@ -53,6 +53,43 @@ def db_connection():
         connection.close()
 
 
+def queue_user_notification(connection, user_id, category, title, message, created_at=None):
+    """Persist an in-app event and queue Telegram delivery from synchronous API routes."""
+    created_at = created_at or datetime.now(timezone.utc).isoformat()
+    connection.execute(
+        """
+        INSERT OR IGNORE INTO notification_preferences
+            (user_id, telegram_enabled, app_enabled, updated_at)
+        VALUES (?, 1, 1, ?)
+        """,
+        (user_id, created_at),
+    )
+    preferences = connection.execute(
+        """
+        SELECT telegram_enabled, app_enabled
+        FROM notification_preferences WHERE user_id = ?
+        """,
+        (user_id,),
+    ).fetchone()
+    if preferences["app_enabled"]:
+        connection.execute(
+            """
+            INSERT INTO notifications (user_id, category, title, message, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (user_id, category, title, message, created_at),
+        )
+    if preferences["telegram_enabled"]:
+        connection.execute(
+            """
+            INSERT INTO notification_delivery_queue
+                (user_id, title, message, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (user_id, title, message, created_at),
+        )
+
+
 async def send_user_notification(bot, user_id, category, title, message):
     """Store an in-app notification and optionally deliver it through Telegram."""
     now_text = datetime.now(timezone.utc).isoformat()
@@ -184,6 +221,22 @@ def init_db():
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_notifications_user "
             "ON notifications(user_id, id DESC)"
+        )
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS notification_delivery_queue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                sent_at TEXT,
+                last_error TEXT
+            )
+        """)
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_notification_delivery_pending "
+            "ON notification_delivery_queue(sent_at, attempts, id)"
         )
 
         connection.execute("""
@@ -1081,6 +1134,14 @@ def create_api_app():
                 """,
                 (action, user_id, json.dumps(details, ensure_ascii=False), now_text),
             )
+            legacy_event = {
+                "activate": ("Тестовая запись активирована", "Администратор активировал тестовую запись FrostVPN. VPN-доступ не предоставляется."),
+                "deactivate": ("Тестовая запись отключена", "Администратор отключил тестовую запись FrostVPN."),
+                "set_plan": ("Тестовый тариф обновлён", "Администратор назначил тестовый тариф. Реальная оплата и VPN-доступ не предоставляются."),
+                "extend_days": ("Срок тестовой записи продлён", f"Администратор продлил тестовую запись на {details.get('days_added', 0)} дн."),
+            }.get(action)
+            if legacy_event:
+                queue_user_notification(connection, user_id, "subscription", legacy_event[0], legacy_event[1], now_text)
 
             updated = connection.execute(
                 "SELECT active, plan, started_at, expires_at FROM users WHERE user_id = ?",
@@ -2157,6 +2218,10 @@ def create_api_app():
                     "UPDATE test_payments SET status='cancelled',updated_at=? WHERE id=? AND user_id=? AND status='pending'",
                     (now, payment_id, user["id"]),
                 )
+                queue_user_notification(
+                    connection, user["id"], "payment", "Демо-заказ отменён",
+                    f"Тестовый заказ #{payment_id} отменён. Денежные средства не списывались.", now
+                )
                 return jsonify({"ok": True, "payment_id": payment_id, "status": "cancelled", "mode": "test_only"}), 200
 
             if action == "create":
@@ -2196,6 +2261,10 @@ def create_api_app():
                     VALUES (?,?,?,?,?,'pending','test_only',?,?,?)
                 """, (payment_ref,user["id"],plan["code"],plan["title"],
                       int(plan["price_rub"]),now,now,payment_method))
+                queue_user_notification(
+                    connection, user["id"], "payment", "Демо-заказ создан",
+                    f"Создан тестовый заказ {payment_ref} на тариф «{plan['title']}». Оплата не выполнялась.", now
+                )
                 return jsonify({
                     "ok": True,
                     "payment_id": cursor.lastrowid,
@@ -2265,6 +2334,10 @@ def create_api_app():
                      json.dumps({"payment_id": payment_id, "payment_ref": payment_ref, "plan": plan_code, "mode": "test_only"}, ensure_ascii=False),
                      now)
                 )
+                queue_user_notification(
+                    connection, user_id, "payment", "Создан демо-заказ",
+                    f"Администратор создал тестовый заказ {payment_ref}. Реальная оплата не выполнялась.", now
+                )
             return jsonify({"ok": True, "payment_id": payment_id, "payment_ref": payment_ref, "status": "pending", "mode": "test_only"}), 201
 
         with db_connection() as connection:
@@ -2321,6 +2394,17 @@ def create_api_app():
                 ("test_payment_status_changed", payment["user_id"],
                  json.dumps({"payment_id": payment_id, "payment_ref": payment["payment_ref"], "from": payment["status"], "to": status, "actor": actor["id"], "role": role, "mode": "test_only"}, ensure_ascii=False),
                  now)
+            )
+            status_labels = {
+                "paid_test": ("Тестовый статус заказа обновлён", "Заказ отмечен как оплаченный в демонстрационном режиме. Реального списания не было."),
+                "failed": ("Демо-заказ не завершён", "Для тестового заказа установлена отметка «Не завершён»."),
+                "cancelled": ("Демо-заказ отменён", "Тестовый заказ отменён. Денежные средства не списывались."),
+                "pending": ("Статус демо-заказа обновлён", "Тестовый заказ снова отмечен как ожидающий."),
+            }
+            event_title, event_message = status_labels[status]
+            queue_user_notification(
+                connection, payment["user_id"], "payment", event_title,
+                f"{event_message} Номер: {payment['payment_ref']}.", now
             )
         return jsonify({"ok": True, "payment_id": payment_id, "status": status, "mode": "test_only", "subscription_changed": False}), 200
 
@@ -2485,6 +2569,15 @@ def create_api_app():
                 "SELECT user_id,active,plan,started_at,expires_at,quota_gb FROM users WHERE user_id=?",
                 (user_id,)
             ).fetchone()
+            subscription_events = {
+                "deactivate": ("Тестовая запись отключена", "Администратор отключил тестовую запись FrostVPN."),
+                "activate": ("Тестовая запись активирована", "Администратор активировал тестовую запись FrostVPN. VPN-доступ не предоставляется."),
+                "extend_days": ("Срок тестовой записи продлён", f"Администратор продлил тестовую запись. Новое окончание: {updated['expires_at'] or 'не указано'}."),
+                "set_plan": ("Тестовый тариф обновлён", f"Назначен тестовый тариф {updated['plan']} на {days} дн. Лимит: {quota_gb} ГБ. VPN-доступ не предоставляется."),
+            }
+            event = subscription_events.get(action)
+            if event:
+                queue_user_notification(connection, user_id, "subscription", event[0], event[1], now.isoformat())
         return jsonify({"ok": True, "user": dict(updated)}), 200
 
     @api.route("/webapp/admin/audit", methods=["POST", "OPTIONS"])
@@ -2755,6 +2848,17 @@ def create_api_app():
             )
             connection.execute(
                 "UPDATE promo_codes SET uses = uses + 1 WHERE code = ?", (code,)
+            )
+            promo_parts = []
+            if int(promo["days"]) > 0:
+                promo_parts.append(f"+{int(promo['days'])} дн. к сроку тестовой записи")
+            if int(promo["bonus_gb"]) > 0:
+                promo_parts.append(f"+{int(promo['bonus_gb'])} ГБ бонусного лимита")
+            promo_description = "; ".join(promo_parts) or "Бонус активирован"
+            queue_user_notification(
+                connection, user["id"], "promo", "Промокод активирован",
+                f"Промокод {code} применён: {promo_description}. Это демонстрационные параметры аккаунта, VPN-доступ не предоставляется.",
+                now_text
             )
         return jsonify({
             "ok": True, "days_added": int(promo["days"]),
@@ -3298,18 +3402,62 @@ async def subscription_monitor(application):
         await asyncio.sleep(60)
 
 
+async def notification_delivery_monitor(application):
+    """Deliver queued Telegram notifications with bounded retries."""
+    while True:
+        try:
+            with db_connection() as connection:
+                rows = connection.execute(
+                    """
+                    SELECT id, user_id, title, message
+                    FROM notification_delivery_queue
+                    WHERE sent_at IS NULL AND attempts < 5
+                    ORDER BY id ASC LIMIT 20
+                    """
+                ).fetchall()
+            for row in rows:
+                with db_connection() as connection:
+                    connection.execute(
+                        "UPDATE notification_delivery_queue SET attempts = attempts + 1 WHERE id = ? AND sent_at IS NULL",
+                        (row["id"],),
+                    )
+                try:
+                    await application.bot.send_message(
+                        chat_id=row["user_id"],
+                        text=f"{row['title']}\n\n{row['message']}",
+                    )
+                except Exception as error:
+                    with db_connection() as connection:
+                        connection.execute(
+                            "UPDATE notification_delivery_queue SET last_error = ? WHERE id = ?",
+                            (str(error)[:500], row["id"]),
+                        )
+                    print(f"Queued Telegram notification {row['id']} failed: {error}")
+                else:
+                    with db_connection() as connection:
+                        connection.execute(
+                            "UPDATE notification_delivery_queue SET sent_at = ?, last_error = NULL WHERE id = ?",
+                            (datetime.now(timezone.utc).isoformat(), row["id"]),
+                        )
+        except Exception as error:
+            print(f"Notification delivery monitor error: {error}")
+        await asyncio.sleep(5)
+
+
 async def start_subscription_monitor(application):
     application.bot_data["subscription_monitor"] = asyncio.create_task(subscription_monitor(application))
+    application.bot_data["notification_delivery_monitor"] = asyncio.create_task(notification_delivery_monitor(application))
 
 
 async def stop_subscription_monitor(application):
-    task = application.bot_data.get("subscription_monitor")
-    if task:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+    for task_name in ("subscription_monitor", "notification_delivery_monitor"):
+        task = application.bot_data.get(task_name)
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 def main():
