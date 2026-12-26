@@ -2811,7 +2811,7 @@ def create_api_app():
             with db_connection() as connection:
                 rows = connection.execute("""
                     SELECT id, code, country_code, country_name, city, flag, region,
-                           status, enabled, priority, created_at, updated_at,
+                           status, enabled, priority, created_at, server_nodes.updated_at,
                            CASE WHEN heartbeat_token_hash != '' THEN 1 ELSE 0 END AS heartbeat_configured,
                            last_seen_at, last_latency_ms, host, port,
                            reality_public_key, reality_sni, reality_short_id,
