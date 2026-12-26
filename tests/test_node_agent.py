@@ -47,11 +47,12 @@ class NodeAgentConfigTests(unittest.TestCase):
             self.agent.build_candidate_config(config, [])
 
     def test_managed_client_namespace_is_enforced(self):
-        with self.assertRaisesRegex(RuntimeError, "Invalid or duplicate"):
-            self.agent.build_candidate_config(
-                {"inbounds": [{"tag": "frost-vless-in", "protocol": "vless", "settings": {"clients": []}}]},
-                [{"id": "abc", "email": "unmanaged-client"}],
-            )
+        with patch.object(self.agent, "api_post", return_value={
+            "clients": [{"id": "abc", "email": "unmanaged-client"}]
+        }):
+            with self.assertRaisesRegex(RuntimeError, "Invalid or duplicate"):
+                self.agent.fetch_desired_clients()
+
 
 
 if __name__ == "__main__":
