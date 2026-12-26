@@ -2374,7 +2374,7 @@ def create_api_app():
             "overview": "admin", "users": "admin", "subscriptions": "admin",
             "payments": "admin", "promos": "admin", "community": "admin",
             "giveaways": "admin", "diagnostics": "admin", "audit": "admin",
-            "plans.read": "admin", "plans.write": "deputy_owner",
+            "plans.read": "admin", "plans.write": "deputy_owner", "promos.write": "senior_admin",
             "news": "deputy_owner", "team": "owner", "ranks": "owner",
             "invitations": "owner", "team.tasks": "owner", "team.reminder": "owner"
         }
