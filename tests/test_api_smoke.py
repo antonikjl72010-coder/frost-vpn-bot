@@ -24,12 +24,26 @@ class FrostVPNApiSmokeTests(unittest.TestCase):
                     joined TEXT NOT NULL
                 )
             """)
+        def verify_test_init_data(value):
+            if isinstance(value, str) and value.startswith("test-signed-data:"):
+                try:
+                    return {"id": int(value.rsplit(":", 1)[1])}
+                except ValueError:
+                    return None
+            return None
+
+        # The engagement route captures its verifier during app registration.
+        cls.verify_patch = patch.object(
+            main, "verify_telegram_init_data", side_effect=verify_test_init_data
+        )
+        cls.verify_patch.start()
         cls.app = main.create_api_app()
         cls.app.config.update(TESTING=True)
         cls.client = cls.app.test_client()
 
     @classmethod
     def tearDownClass(cls):
+        cls.verify_patch.stop()
         cls.db_path_patch.stop()
         cls.temp_dir.cleanup()
 
@@ -121,11 +135,10 @@ class FrostVPNApiSmokeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
 
     def test_community_endpoint_lists_verified_demo_tasks(self):
-        with patch.object(main, "verify_telegram_init_data", return_value={"id": 70001}):
-            response = self.client.post(
-                "/webapp/community",
-                json={"initData": "test-signed-data", "action": "list"},
-            )
+        response = self.client.post(
+            "/webapp/community",
+            json={"initData": "test-signed-data:70001", "action": "list"},
+        )
         payload = response.get_json()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(payload["points"], 0)
@@ -137,19 +150,18 @@ class FrostVPNApiSmokeTests(unittest.TestCase):
         )
 
     def test_community_daily_reward_can_only_be_claimed_once(self):
-        with patch.object(main, "verify_telegram_init_data", return_value={"id": 70002}):
-            first = self.client.post(
-                "/webapp/community",
-                json={"initData": "test-signed-data", "action": "claim", "task": "daily"},
-            )
-            second = self.client.post(
-                "/webapp/community",
-                json={"initData": "test-signed-data", "action": "claim", "task": "daily"},
-            )
-            listing = self.client.post(
-                "/webapp/community",
-                json={"initData": "test-signed-data", "action": "list"},
-            )
+        first = self.client.post(
+            "/webapp/community",
+            json={"initData": "test-signed-data:70002", "action": "claim", "task": "daily"},
+        )
+        second = self.client.post(
+            "/webapp/community",
+            json={"initData": "test-signed-data:70002", "action": "claim", "task": "daily"},
+        )
+        listing = self.client.post(
+            "/webapp/community",
+            json={"initData": "test-signed-data:70002", "action": "list"},
+        )
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 409)
         self.assertEqual(second.get_json()["error"], "already_claimed")
@@ -159,11 +171,10 @@ class FrostVPNApiSmokeTests(unittest.TestCase):
         )
 
     def test_community_task_requires_completion(self):
-        with patch.object(main, "verify_telegram_init_data", return_value={"id": 70003}):
-            response = self.client.post(
-                "/webapp/community",
-                json={"initData": "test-signed-data", "action": "claim", "task": "invite_one"},
-            )
+        response = self.client.post(
+            "/webapp/community",
+            json={"initData": "test-signed-data:70003", "action": "claim", "task": "invite_one"},
+        )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.get_json()["error"], "task_not_completed")
 
