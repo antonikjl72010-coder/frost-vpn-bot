@@ -484,7 +484,7 @@ def init_db():
             connection.execute("ALTER TABLE test_payments ADD COLUMN expires_at TEXT")
         connection.execute("""
             UPDATE test_payments
-            SET expires_at = datetime(created_at, '+10 minutes')
+            SET expires_at = replace(datetime(created_at, '+10 minutes'), ' ', 'T') || '+00:00'
             WHERE expires_at IS NULL
         """)
         connection.execute("CREATE INDEX IF NOT EXISTS idx_test_payments_expiry ON test_payments(status, expires_at)")
@@ -3797,6 +3797,7 @@ async def subscription_monitor(application):
         try:
             now = datetime.now(timezone.utc)
             with db_connection() as connection:
+                expire_pending_test_payments(connection, now)
                 rows = connection.execute(
                     "SELECT user_id, expires_at FROM users WHERE active=1 AND expires_at IS NOT NULL"
                 ).fetchall()
