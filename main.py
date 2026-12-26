@@ -1,6 +1,7 @@
 """Telegram bot entry point for FrostVPN."""
 
 import os
+import base64
 import asyncio
 import hashlib
 import hmac
@@ -1424,6 +1425,96 @@ def create_api_app():
                 "updated_at": row["updated_at"],
             },
         }), 200
+
+
+    @api.route("/webapp/vpn/subscription-link", methods=["POST", "OPTIONS"])
+    def webapp_subscription_link():
+        """Create a fresh, revocable personal subscription URL for the signed-in user."""
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        user = verify_telegram_init_data(body.get("initData", ""))
+        if user is None:
+            return jsonify({"error": "invalid_or_expired_init_data"}), 401
+
+        now = datetime.now(timezone.utc)
+        with db_connection() as connection:
+            account = connection.execute(
+                "SELECT active, expires_at FROM users WHERE user_id=?",
+                (user["id"],),
+            ).fetchone()
+            if not account or not account["active"]:
+                return jsonify({"error": "subscription_inactive"}), 403
+            try:
+                expiry = datetime.fromisoformat((account["expires_at"] or "").replace("Z", "+00:00"))
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                if expiry <= now:
+                    connection.execute("UPDATE users SET active=0 WHERE user_id=?", (user["id"],))
+                    return jsonify({"error": "subscription_expired"}), 403
+            except (TypeError, ValueError):
+                return jsonify({"error": "subscription_expiry_invalid"}), 409
+
+            from subscription_tokens import rotate_subscription_token
+            token = rotate_subscription_token(connection, user["id"], now)
+
+        base_url = os.getenv("PUBLIC_BASE_URL", request.host_url).rstrip("/")
+        return jsonify({
+            "ok": True,
+            "subscription_url": f"{base_url}/sub/{token}",
+            "rotated": True,
+            "message": "Ссылка создана. Предыдущая ссылка подписки больше не действует.",
+        }), 200
+
+    @api.route("/sub/<token>", methods=["GET"])
+    def public_subscription(token):
+        """Return the active user's client subscription in Base64 URI-list format."""
+        from subscription_tokens import find_user_by_subscription_token
+        from xray_adapter import issue_user_vless_uri, VlessProvisioningError
+
+        now = datetime.now(timezone.utc)
+        with db_connection() as connection:
+            account = find_user_by_subscription_token(connection, token)
+            if not account:
+                return jsonify({"error": "subscription_link_invalid_or_revoked"}), 404
+            if not account["active"]:
+                return jsonify({"error": "subscription_inactive"}), 403
+            try:
+                expiry = datetime.fromisoformat((account["expires_at"] or "").replace("Z", "+00:00"))
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                if expiry <= now:
+                    connection.execute("UPDATE users SET active=0 WHERE user_id=?", (account["user_id"],))
+                    return jsonify({"error": "subscription_expired"}), 403
+            except (TypeError, ValueError):
+                return jsonify({"error": "subscription_expiry_invalid"}), 409
+
+            nodes = connection.execute("""
+                SELECT code, host, port, reality_public_key AS public_key,
+                       reality_sni AS sni, reality_short_id AS short_id,
+                       status, enabled
+                FROM server_nodes
+                WHERE enabled=1 AND status='online'
+                  AND host != '' AND port IS NOT NULL
+                  AND reality_public_key != '' AND reality_sni != '' AND reality_short_id != ''
+                ORDER BY priority ASC, id ASC
+            """).fetchall()
+            if not nodes:
+                return jsonify({"error": "no_configured_online_nodes"}), 503
+
+            profiles = []
+            for node in nodes:
+                try:
+                    profiles.append(issue_user_vless_uri(connection, account["user_id"], dict(node), now))
+                except VlessProvisioningError as exc:
+                    return jsonify({"error": str(exc)}), 503
+
+        payload = base64.b64encode(("\\n".join(profiles) + "\\n").encode("utf-8")).decode("ascii")
+        response = api.response_class(payload, status=200, mimetype="text/plain")
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        response.headers["Profile-Title"] = "FrostVPN"
+        response.headers["Subscription-Userinfo"] = "upload=0; download=0; total=0"
+        return response
 
     @api.route("/webapp/vpn/profile", methods=["POST", "OPTIONS"])
     def webapp_vpn_profile():
