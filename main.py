@@ -2370,12 +2370,47 @@ def create_api_app():
         "user": {"title": "Пользователь", "level": 0},
     }
 
+    # Single source of truth for the rank hierarchy and Mini App capabilities.
+    # A permission is granted only when the verified server-side rank reaches its minimum.
+    ADMIN_PERMISSION_MINIMUMS = {
+        "support.read": "trainee",
+        "support.reply": "moderator",
+        "overview": "admin",
+        "users": "admin",
+        "subscriptions": "admin",
+        "payments": "admin",
+        "promos": "admin",
+        "community": "admin",
+        "giveaways": "admin",
+        "diagnostics": "admin",
+        "audit": "admin",
+        "plans.read": "admin",
+        "plans.write": "deputy_owner",
+        "promos.write": "senior_admin",
+        "news": "deputy_owner",
+        "team": "owner",
+        "ranks": "owner",
+        "invitations": "owner",
+        "team.tasks": "owner",
+        "team.reminder": "owner",
+    }
+
+    def role_level(role):
+        return ADMIN_RANKS.get(role, ADMIN_RANKS["user"])["level"]
+
+    def permissions_for_role(role):
+        return [
+            permission for permission, minimum in ADMIN_PERMISSION_MINIMUMS.items()
+            if role_level(role) >= role_level(minimum)
+        ]
+
     def require_role(minimum):
         user, role = miniapp_actor()
-        levels = {key: value["level"] for key, value in ADMIN_RANKS.items()}
         if user is None:
             return None, (jsonify({"error": "invalid_or_expired_init_data"}), 401)
-        if levels.get(role, 0) < levels[minimum]:
+        if minimum not in ADMIN_RANKS:
+            return None, (jsonify({"error": "invalid_permission_configuration"}), 500)
+        if role_level(role) < role_level(minimum):
             return None, (jsonify({"error": "forbidden"}), 403)
         return (user, role), None
 
@@ -2386,19 +2421,14 @@ def create_api_app():
         user, role = miniapp_actor()
         if user is None:
             return jsonify({"error": "invalid_or_expired_init_data"}), 401
-        levels = {key: value["level"] for key, value in ADMIN_RANKS.items()}
-        minimums = {
-            "support.read": "trainee", "support.reply": "moderator",
-            "overview": "admin", "users": "admin", "subscriptions": "admin",
-            "payments": "admin", "promos": "admin", "community": "admin",
-            "giveaways": "admin", "diagnostics": "admin", "audit": "admin",
-            "plans.read": "admin", "plans.write": "deputy_owner", "promos.write": "senior_admin",
-            "news": "deputy_owner", "team": "owner", "ranks": "owner",
-            "invitations": "owner", "team.tasks": "owner", "team.reminder": "owner"
-        }
-        permissions = [name for name, minimum in minimums.items()
-                       if levels.get(role, 0) >= levels[minimum]]
-        return jsonify({"user_id": user["id"], "role": role, "permissions": permissions}), 200
+        rank = ADMIN_RANKS.get(role, ADMIN_RANKS["user"])
+        return jsonify({
+            "user_id": user["id"],
+            "role": role,
+            "rank_title": rank["title"],
+            "rank_level": rank["level"],
+            "permissions": permissions_for_role(role),
+        }), 200
 
 
 
