@@ -57,6 +57,8 @@ def register(api, db_connection, verify_telegram_init_data):
         action = str(body.get("action", "list")).strip().lower()
 
         with db_connection() as connection:
+            if action == "claim":
+                connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 "INSERT OR IGNORE INTO community_users(user_id, joined) VALUES(?, ?)",
                 (user_id, now_text),
@@ -66,7 +68,6 @@ def register(api, db_connection, verify_telegram_init_data):
                 task = next((item for item in tasks if item["key"] == task_key), None)
                 if task is None:
                     return jsonify({"error":"unknown_task"}), 400
-                connection.execute("BEGIN IMMEDIATE")
                 claim_key = f"daily:{today}" if task_key == "daily" else task_key
                 if connection.execute(
                     "SELECT 1 FROM community_task_claims WHERE user_id=? AND task_key=?",
