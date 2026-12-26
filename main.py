@@ -1986,7 +1986,19 @@ def create_api_app():
 
             if action == "create":
                 plan_code = str(body.get("plan_code", "")).strip().lower()
-                payment_method = str(body.get("payment_method", "demo")).strip().lower()
+                raw_payment_method = body.get("payment_method")
+                payment_method_value = str(raw_payment_method or "").strip().lower()
+                payment_method_aliases = {
+                    "": "sbp",
+                    "demo": "sbp",
+                    "sbp_demo": "sbp",
+                    "сбп": "sbp",
+                    "card_demo": "card",
+                    "bank_card": "card",
+                    "банковская карта": "card",
+                    "карта": "card",
+                }
+                payment_method = payment_method_aliases.get(payment_method_value, payment_method_value)
                 if payment_method not in {"sbp", "card"}:
                     return jsonify({"error": "invalid_payment_method"}), 400
                 if not plan_code:
