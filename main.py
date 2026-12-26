@@ -253,26 +253,36 @@ def send_role_change_notification(target_user_id, old_role, new_role, actor_id=N
     if owner_id.isdigit() and actor_id == int(owner_id):
         actor_name = "владелец бота"
 
+    if old_role == new_role:
+        return False
+
     if new_role == "user":
-        headline = "⛔ ВАС СНЯЛИ С ДОЛЖНОСТИ"
-        change = f"Ваша должность «{old_title}» в команде снята."
+        headline = "⛔ СНЯТИЕ С ДОЛЖНОСТИ"
+        description = "Вы больше не занимаете должность в команде FrostVPN."
+        icon = "📋"
     elif old_role == "user":
-        headline = "🎉 ВЫ НАЗНАЧЕНЫ В КОМАНДУ"
-        change = f"Владелец бота «{bot_name}» назначил вас на должность: «{new_title}»."
+        headline = "🎉 НАЗНАЧЕНИЕ В КОМАНДУ"
+        description = "Вы получили новую должность в команде FrostVPN."
+        icon = "🎉"
     elif levels.get(new_role, 0) > levels.get(old_role, 0):
-        headline = "⬆️ ВАШУ ДОЛЖНОСТЬ ПОВЫСИЛИ"
-        change = f"Владелец бота «{bot_name}» повысил вашу должность: «{old_title}» → «{new_title}»."
+        headline = "⬆️ ПОВЫШЕНИЕ ДОЛЖНОСТИ"
+        description = "Поздравляем с повышением в команде FrostVPN!"
+        icon = "🏅"
     else:
-        headline = "⬇️ ВАШУ ДОЛЖНОСТЬ ПОНИЗИЛИ"
-        change = f"Владелец бота «{bot_name}» понизил вашу должность: «{old_title}» → «{new_title}»."
+        headline = "⬇️ ПОНИЖЕНИЕ ДОЛЖНОСТИ"
+        description = "Ваша должность в команде FrostVPN была изменена."
+        icon = "📋"
 
     message = (
-        f"❄️ <b>{escape(bot_name)}</b>\n"
+        f"❄️ <b>{escape(bot_name)} · TEAM</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"<b>{headline}</b>\n\n"
-        f"{escape(change)}\n\n"
-        f"👤 Кто изменил: <b>{escape(actor_name)}</b>\n"
-        f"🛡️ Ваша текущая должность: <b>{escape(new_title)}</b>\n\n"
+        f"{escape(description)}\n\n"
+        f"{icon} <b>Изменение роли</b>\n"
+        f"├ Было: <b>{escape(old_title)}</b>\n"
+        f"└ Стало: <b>{escape(new_title)}</b>\n\n"
+        f"👤 <b>Инициатор:</b> {escape(actor_name)}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
         "Если вы не ожидали этого изменения, обратитесь к владельцу проекта."
     )
     try:
