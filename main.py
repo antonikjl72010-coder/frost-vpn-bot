@@ -337,6 +337,7 @@ def init_db():
                 city TEXT NOT NULL DEFAULT '',
                 flag TEXT NOT NULL DEFAULT '🌍',
                 region TEXT NOT NULL DEFAULT '',
+                kind TEXT NOT NULL DEFAULT 'backup',
                 status TEXT NOT NULL DEFAULT 'not_configured'
                     CHECK(status IN ('not_configured','online','offline','maintenance')),
                 enabled INTEGER NOT NULL DEFAULT 0,
@@ -346,18 +347,28 @@ def init_db():
             )
         """)
         connection.execute("CREATE INDEX IF NOT EXISTS idx_server_nodes_public ON server_nodes(enabled, priority, id)")
+        server_columns = {row["name"] for row in connection.execute("PRAGMA table_info(server_nodes)").fetchall()}
+        if "kind" not in server_columns:
+            connection.execute("ALTER TABLE server_nodes ADD COLUMN kind TEXT NOT NULL DEFAULT 'backup'")
         server_seed = [
-            ("de-1", "DE", "Германия", "", "🇩🇪", "Европа", 10),
-            ("nl-1", "NL", "Нидерланды", "", "🇳🇱", "Европа", 20),
-            ("fi-1", "FI", "Финляндия", "", "🇫🇮", "Северная Европа", 30),
-            ("us-1", "US", "США", "", "🇺🇸", "Северная Америка", 40),
-            ("pl-1", "PL", "Польша", "", "🇵🇱", "Центральная Европа", 50),
+            ("de-1", "DE", "Германия", "", "🇩🇪", "Европа", "primary", 10),
+            ("nl-1", "NL", "Нидерланды", "", "🇳🇱", "Европа", "primary", 20),
+            ("fi-1", "FI", "Финляндия", "", "🇫🇮", "Северная Европа", "primary", 30),
+            ("us-1", "US", "США", "", "🇺🇸", "Северная Америка", "primary", 40),
+            ("pl-1", "PL", "Польша", "", "🇵🇱", "Центральная Европа", "backup", 50),
+            ("se-1", "SE", "Швеция", "", "🇸🇪", "Северная Европа", "backup", 60),
+            ("fr-1", "FR", "Франция", "", "🇫🇷", "Западная Европа", "backup", 70),
+            ("ch-1", "CH", "Швейцария", "", "🇨🇭", "Центральная Европа", "backup", 80),
+            ("gb-1", "GB", "Великобритания", "", "🇬🇧", "Западная Европа", "backup", 90),
+            ("ca-1", "CA", "Канада", "", "🇨🇦", "Северная Америка", "backup", 100),
+            ("jp-1", "JP", "Япония", "", "🇯🇵", "Восточная Азия", "backup", 110),
+            ("sg-1", "SG", "Сингапур", "", "🇸🇬", "Юго-Восточная Азия", "backup", 120),
         ]
         seed_now = datetime.now(timezone.utc).isoformat()
         connection.executemany("""
             INSERT OR IGNORE INTO server_nodes
-                (code, country_code, country_name, city, flag, region, status, enabled, priority, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'not_configured', 0, ?, ?, ?)
+                (code, country_code, country_name, city, flag, region, kind, status, enabled, priority, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'not_configured', 1, ?, ?, ?)
         """, [(*row, seed_now, seed_now) for row in server_seed])
 
         connection.execute("""
@@ -1117,10 +1128,9 @@ def create_api_app():
             return ("", 204)
         with db_connection() as connection:
             rows = connection.execute("""
-                SELECT code, country_code, country_name, city, flag, region,
+                SELECT code, country_code, country_name, city, flag, region, kind,
                        status, enabled, priority, updated_at
                 FROM server_nodes
-                WHERE enabled = 1
                 ORDER BY priority ASC, id ASC
             """).fetchall()
         servers = [{
@@ -1130,6 +1140,8 @@ def create_api_app():
             "city": row["city"],
             "flag": row["flag"],
             "region": row["region"],
+            "kind": row["kind"],
+            "enabled": bool(row["enabled"]),
             "status": row["status"],
             "latency_ms": None,
             "updated_at": row["updated_at"],
