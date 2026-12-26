@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "6.5"
+APP_VERSION = "6.6"
 
 
 @contextmanager
@@ -2267,8 +2267,17 @@ def create_api_app():
                 """, (payment_ref,user["id"],plan["code"],plan["title"],
                       int(plan["price_rub"]),now,now,payment_method))
                 queue_user_notification(
-                    connection, user["id"], "payment", "Демо-заказ создан",
-                    f"Создан тестовый заказ {payment_ref} на тариф «{plan['title']}». Оплата не выполнялась.", now
+                    connection, user["id"], "payment", "❄️ Заказ оформлен!",
+                    (
+                        "✨ FROSTVPN • ORDER CONFIRMATION\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n\n"
+                        f"💎 Тариф\n{plan['title']}\n\n"
+                        f"🧾 Номер заказа\n{payment_ref}\n\n"
+                        f"💳 Сумма в макете\n{int(plan['price_rub'])} ₽\n\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n"
+                        "🧪 DEMO MODE · ТЕСТОВАЯ ЗАПИСЬ\n"
+                        "Оплата не выполнялась. Деньги не списывались, подписка не активирована."
+                    ), now
                 )
                 return jsonify({
                     "ok": True,
@@ -2340,8 +2349,15 @@ def create_api_app():
                      now)
                 )
                 queue_user_notification(
-                    connection, user_id, "payment", "Создан демо-заказ",
-                    f"Администратор создал тестовый заказ {payment_ref}. Реальная оплата не выполнялась.", now
+                    connection, user_id, "payment", "❄️ Для вас оформлен заказ",
+                    (
+                        "✨ FROSTVPN • ORDER UPDATE\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n\n"
+                        f"💎 Тариф: {plan['title']}\n"
+                        f"🧾 Заказ: {payment_ref}\n\n"
+                        "🛡️ Запись создана администратором в тестовом режиме.\n"
+                        "Оплата не выполнялась, деньги не списывались, подписка не активирована."
+                    ), now
                 )
             return jsonify({"ok": True, "payment_id": payment_id, "payment_ref": payment_ref, "status": "pending", "mode": "test_only"}), 201
 
