@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "9.4"
+APP_VERSION = "9.5"
 
 
 @contextmanager
@@ -2100,7 +2100,8 @@ def create_api_app():
                         ).fetchall()
                     ]
                     tickets.append(item)
-                return jsonify(tickets=tickets)
+                counts = c.execute("SELECT status, COUNT(*) AS total FROM support_tickets GROUP BY status").fetchall()
+                return jsonify(tickets=tickets, counts={row["status"]: row["total"] for row in counts})
             if auth[1] == "trainee":
                 return jsonify(error="forbidden"), 403
             try:
