@@ -717,6 +717,92 @@ async def menu_callback(
             "VPN-сервер не подключён, реальные платежи отключены."
         )
     elif section == "my":
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+        with db_connection() as connection:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS frost_accounts (
+                    user_id INTEGER PRIMARY KEY,
+                    frost_id TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL,
+                    last_seen_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS frost_user_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    event_type TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE INDEX IF NOT EXISTS idx_frost_user_events
+                ON frost_user_events(user_id, id DESC)
+            """)
+            account = connection.execute(
+                "SELECT frost_id, created_at FROM frost_accounts WHERE user_id=?",
+                (user["id"],),
+            ).fetchone()
+            if account is None:
+                frost_id = "FROST-" + secrets.token_hex(4).upper()
+                connection.execute("""
+                    INSERT INTO frost_accounts(user_id, frost_id, created_at, last_seen_at)
+                    VALUES (?, ?, ?, ?)
+                """, (user["id"], frost_id, now_text, now_text))
+                connection.execute("""
+                    INSERT INTO frost_user_events(user_id,event_type,title,description,created_at)
+                    VALUES(?,?,?,?,?)
+                """, (user["id"], "account_created", "Аккаунт Frost создан",
+                      "Для аккаунта создан персональный Frost ID.", now_text))
+                account = {"frost_id": frost_id, "created_at": now_text}
+            else:
+                connection.execute(
+                    "UPDATE frost_accounts SET last_seen_at=? WHERE user_id=?",
+                    (now_text, user["id"]),
+                )
+                last_event = connection.execute("""
+                    SELECT created_at FROM frost_user_events
+                    WHERE user_id=? AND event_type='profile_visit'
+                    ORDER BY id DESC LIMIT 1
+                """, (user["id"],)).fetchone()
+                last_visit = None
+                if last_event:
+                    last_visit = datetime.fromisoformat(last_event["created_at"])
+                    if last_visit.tzinfo is None:
+                        last_visit = last_visit.replace(tzinfo=timezone.utc)
+                if last_visit is None or now - last_visit >= timedelta(hours=24):
+                    connection.execute("""
+                        INSERT INTO frost_user_events(user_id,event_type,title,description,created_at)
+                        VALUES(?,?,?,?,?)
+                    """, (user["id"], "profile_visit", "Вход в FrostVPN",
+                          "Профиль синхронизирован с Telegram.", now_text))
+            payment_count = connection.execute(
+                "SELECT COUNT(*) FROM test_payments WHERE user_id=?", (user["id"],)
+            ).fetchone()[0]
+            ensure_support_message_schema(connection)
+            support_count = connection.execute(
+                "SELECT COUNT(*) FROM support_tickets WHERE user_id=?", (user["id"],)
+            ).fetchone()[0]
+            community = connection.execute(
+                "SELECT points FROM community_users WHERE user_id=?", (user["id"],)
+            ).fetchone()
+            points = int(community["points"] or 0) if community else 0
+            referrals = connection.execute(
+                "SELECT COUNT(*) FROM community_users WHERE referrer=?", (user["id"],)
+            ).fetchone()[0]
+            created_at = datetime.fromisoformat(account["created_at"])
+            if created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            account_age_days = max(1, (now.date() - created_at.date()).days + 1)
+            recent_events = connection.execute("""
+                SELECT event_type, title, description, created_at
+                FROM frost_user_events WHERE user_id=?
+                ORDER BY id DESC LIMIT 20
+            """, (user["id"],)).fetchall()
+
         with db_connection() as connection:
             row = connection.execute("SELECT active FROM users WHERE user_id = ?", (query.from_user.id,)).fetchone()
         message = (
@@ -1576,6 +1662,18 @@ def create_api_app():
                 "traffic_reset_rule": "30-го числа каждого месяца",
             },
             "vpn_server": "not_connected",
+            "profile": {
+                "frost_id": account["frost_id"],
+                "created_at": account["created_at"],
+                "account_age_days": account_age_days,
+                "stats": {
+                    "demo_orders": int(payment_count),
+                    "support_tickets": int(support_count),
+                    "community_points": points,
+                    "referrals": int(referrals),
+                },
+                "events": [dict(event) for event in recent_events],
+            },
         }), 200
 
 
@@ -1830,6 +1928,11 @@ def create_api_app():
                 "INSERT INTO support_tickets(user_id,message,created_at) VALUES(?,?,?)",
                 (user["id"], message, now),
             ).lastrowid
+            c.execute("""
+                INSERT INTO frost_user_events(user_id,event_type,title,description,created_at)
+                VALUES(?,?,?,?,?)
+            """, (user["id"], "support_ticket", "Создано обращение в поддержку",
+                  f"Номер обращения #{ticket}.", now))
             c.execute(
                 "INSERT INTO support_ticket_messages(ticket_id,sender_type,sender_id,message,created_at) VALUES(?,'user',?,?,?)",
                 (ticket, user["id"], message, now),
@@ -2658,6 +2761,11 @@ def create_api_app():
                     VALUES (?,?,?,?,?,?,'pending','test_only',?,?,?,?)
                 """, (payment_ref,user["id"],plan["code"],plan["title"],
                       int(plan["price_rub"]), int(plan["price_stars"]), now, now, payment_method, expires_at))
+                connection.execute("""
+                    INSERT INTO frost_user_events(user_id,event_type,title,description,created_at)
+                    VALUES(?,?,?,?,?)
+                """, (user["id"], "demo_order", "Создан демо-заказ",
+                      f"Тестовая запись тарифа: {plan['title']}. Оплата не выполнялась.", now))
                 queue_user_notification(
                     connection, user["id"], "payment", "❄️ Заказ оформлен!",
                     (
