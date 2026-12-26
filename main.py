@@ -3349,13 +3349,10 @@ def create_api_app():
     def webapp_admin_plans():
         if request.method == "OPTIONS":
             return ("", 204)
-        auth, error = require_role("admin")
+        auth, error = require_role("deputy_owner" if request.method == "POST" else "admin")
         if error:
             return error
-        actor, role = auth
         if request.method == "POST":
-            if role not in ("owner", "deputy_owner"):
-                return jsonify({"error": "owner_only"}), 403
             body = request.get_json(silent=True) or {}
             code = str(body.get("code", "")).strip().lower()
             title = str(body.get("title", "")).strip()
@@ -3390,13 +3387,11 @@ def create_api_app():
     def webapp_admin_promos():
         if request.method == "OPTIONS":
             return ("", 204)
-        auth, error = require_role("admin")
+        auth, error = require_role("senior_admin" if request.method == "POST" else "admin")
         if error:
             return error
-        actor, role = auth
+        actor, _ = auth
         if request.method == "POST":
-            if role not in ("owner", "deputy_owner", "senior_admin"):
-                return jsonify({"error": "owner_only"}), 403
             body = request.get_json(silent=True) or {}
             code = str(body.get("code", "")).strip().upper()
             try:
@@ -3432,12 +3427,9 @@ def create_api_app():
     def webapp_disable_promo(code):
         if request.method == "OPTIONS":
             return ("", 204)
-        auth, error = require_role("admin")
+        auth, error = require_role("senior_admin")
         if error:
             return error
-        _, role = auth
-        if role not in ("owner", "deputy_owner", "senior_admin"):
-            return jsonify({"error": "owner_only"}), 403
         with db_connection() as connection:
             connection.execute("UPDATE promo_codes SET active = 0 WHERE code = ?", (code.upper(),))
         return jsonify({"ok": True}), 200
