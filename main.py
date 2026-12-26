@@ -2228,7 +2228,14 @@ def create_api_app():
         message = str((request.get_json(silent=True) or {}).get("message", "")).strip()
         if not 1 <= len(message) <= 2000:
             return jsonify(error="invalid_message"), 400
-        destination = os.getenv("FROST_ADMIN_NEWS_CHAT_ID")
+        target = (request.get_json(silent=True) or {}).get("target", "admin")
+        if target not in ("admin", "public"):
+            return jsonify(error="invalid_target"), 400
+        if target == "public":
+            auth, error = require_role("owner")
+            if error:
+                return error
+        destination = os.getenv("FROST_PUBLIC_NEWS_CHAT_ID" if target == "public" else "FROST_ADMIN_NEWS_CHAT_ID")
         if not destination:
             return jsonify(error="public_news_channel_not_configured"), 503
         try:
@@ -2239,6 +2246,7 @@ def create_api_app():
                     raise RuntimeError("delivery")
         except Exception:
             return jsonify(error="delivery_failed"), 502
+        return jsonify(ok=True, target=target), 200
 
     @api.route("/api/chatgpt/publish-news", methods=["POST", "OPTIONS"])
     def chatgpt_publish_news():
