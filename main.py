@@ -1597,7 +1597,9 @@ def create_api_app():
                 if not json.loads(response.read()).get("ok"):
                     raise RuntimeError("delivery")
         except Exception:
-            return jsonify(error="delivery_failed"), 50    @api.route("/webapp/admin/team-reminder", methods=["POST", "OPTIONS"])
+            return jsonify(error="delivery_failed"), 502
+
+    @api.route("/webapp/admin/team-reminder", methods=["POST", "OPTIONS"])
     def admin_team_reminder():
         if request.method == "OPTIONS":
             return ("", 204)
