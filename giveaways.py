@@ -29,7 +29,7 @@ def register(app, db, owner_id):
           winner INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(giveaway_id,user_id));
         """)
         cols = {r["name"] for r in c.execute("PRAGMA table_info(giveaways)")}
-        for name, typ in (("ends_at","TEXT"),("result_pending","INTEGER NOT NULL DEFAULT 0"),("channel_id","TEXT")):
+        for name, typ in (("ends_at","TEXT"),("result_pending","INTEGER NOT NULL DEFAULT 0"),("channel_id","TEXT"),("announce_pending","INTEGER NOT NULL DEFAULT 0")):
             if name not in cols:
                 c.execute(f"ALTER TABLE giveaways ADD COLUMN {name} {typ}")
     def admin(uid):
@@ -82,7 +82,25 @@ def register(app, db, owner_id):
                     c.execute("UPDATE giveaways SET result_pending=0 WHERE id=?", (r["id"],))
             except Exception:
                 log.exception("Could not publish giveaway %s results; will retry", r["id"])
+    async def publish_new(bot):
+        with db() as c:
+            rows = c.execute("SELECT * FROM giveaways WHERE announce_pending=1 AND status='open'").fetchall()
+        for r in rows:
+            try:
+                me = await bot.get_me()
+                url = f"https://t.me/{me.username}?start=give_{r['id']}"
+                end = datetime.fromisoformat(r["ends_at"]).strftime("%d.%m.%Y %H:%M UTC")
+                await bot.send_message(chat_id=r["channel_id"], parse_mode=ParseMode.HTML,
+                    text=(f"❄️ <b>FROSTVPN • РОЗЫГРЫШ</b>\n🎁 {escape(r['prize'])}\n"
+                          f"👥 Победителей: {r['winners_count']}\n🎟 #{r['id']}\n⏳ До: {end}\n"
+                          "Участие бесплатное. Призы демонстрационные."),
+                    reply_markup=K([[B("🎉 Участвовать", url=url)]]))
+                with db() as c:
+                    c.execute("UPDATE giveaways SET announce_pending=0 WHERE id=?", (r["id"],))
+            except Exception:
+                log.exception("Could not announce giveaway %s; will retry", r["id"])
     async def tick(bot):
+        await publish_new(bot)
         with db() as c:
             due = c.execute("SELECT id FROM giveaways WHERE status='open' AND ends_at IS NOT NULL AND ends_at<=?", (now().isoformat(),)).fetchall()
         for r in due:
