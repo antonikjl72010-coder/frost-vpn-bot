@@ -81,11 +81,28 @@ def register(app, db, owner_id):
         msg=item[1]
         with db() as c:
             ids=[r[0] for r in c.execute("SELECT user_id FROM telegram_profiles")]
+            telegram_ids=[]
+            for target in ids:
+                c.execute(
+                    "INSERT OR IGNORE INTO notification_preferences(user_id,telegram_enabled,app_enabled,updated_at) VALUES(?,1,1,?)",
+                    (target,now())
+                )
+                pref=c.execute(
+                    "SELECT telegram_enabled,app_enabled FROM notification_preferences WHERE user_id=?",
+                    (target,)
+                ).fetchone()
+                if pref and pref["app_enabled"]:
+                    c.execute(
+                        "INSERT INTO notifications(user_id,category,title,message,created_at) VALUES(?,?,?,?,?)",
+                        (target,"announcement","Новости FrostVPN",msg,now())
+                    )
+                if pref and pref["telegram_enabled"]:
+                    telegram_ids.append(target)
         audit(uid,"broadcast_start",f"получателей: {len(ids)}")
         ok=failed=0
-        for target in ids:
+        for target in telegram_ids:
             try:
-                await context.bot.send_message(chat_id=target,text="📣 Новости FrostVPN\n\n"+msg)
+                await context.bot.send_message(chat_id=target,text="📣 Новости FrostVPN\\n\\n"+msg)
                 ok+=1
             except Exception:
                 failed+=1
