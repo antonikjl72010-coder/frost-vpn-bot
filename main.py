@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "6.7"
+APP_VERSION = "6.8"
 
 
 @contextmanager
@@ -1914,6 +1914,50 @@ def create_api_app():
                     raise RuntimeError("delivery")
         except Exception:
             return jsonify(error="delivery_failed"), 502
+
+    @api.route("/api/chatgpt/publish-news", methods=["POST", "OPTIONS"])
+    def chatgpt_publish_news():
+        """Publish an explicitly approved admin-channel post from an authenticated integration."""
+        if request.method == "OPTIONS":
+            return ("", 204)
+
+        configured_token = os.getenv("FROST_CHATGPT_PUBLISH_TOKEN", "").strip()
+        supplied_header = request.headers.get("Authorization", "")
+        supplied_token = supplied_header[7:].strip() if supplied_header.lower().startswith("bearer ") else ""
+        if not configured_token or not supplied_token or not hmac.compare_digest(supplied_token, configured_token):
+            return jsonify(error="unauthorized"), 401
+
+        if not BOT_TOKEN:
+            return jsonify(error="bot_token_missing"), 503
+        destination = os.getenv("FROST_ADMIN_NEWS_CHAT_ID", "").strip()
+        if not destination:
+            return jsonify(error="news_channel_not_configured"), 503
+
+        body = request.get_json(silent=True) or {}
+        message = str(body.get("message", "")).strip()
+        if not 1 <= len(message) <= 3500:
+            return jsonify(error="invalid_message", max_length=3500), 400
+
+        payload = {
+            "chat_id": destination,
+            "text": "📢 FrostVPN · Новости администрации\\n\\n" + message,
+            "disable_web_page_preview": True,
+        }
+        try:
+            req = URLRequest(
+                "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage",
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(req, timeout=15) as response:
+                result = json.loads(response.read())
+            if not result.get("ok"):
+                return jsonify(error="telegram_delivery_failed"), 502
+            sent = result.get("result", {})
+            return jsonify(ok=True, message_id=sent.get("message_id"), chat_id=str(destination)), 200
+        except Exception:
+            return jsonify(error="telegram_delivery_failed"), 502
 
     @api.route("/webapp/admin/team-reminder", methods=["POST", "OPTIONS"])
     def admin_team_reminder():
