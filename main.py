@@ -347,6 +347,8 @@ async def start(
                     username=excluded.username, first_name=excluded.first_name,
                     last_name=excluded.last_name, updated_at=excluded.updated_at
             """, (profile.id, profile.username, profile.first_name, profile.last_name, datetime.now(timezone.utc).isoformat()))
+    if update.effective_user:
+        community_referral(update.effective_user.id, context.args)
     first_name = escape(update.effective_user.first_name if update.effective_user else "друг")
     welcome = (
         "❄️ <b>FROSTVPN</b> · <code>V6.0</code>\n"
@@ -461,6 +463,8 @@ async def menu_callback(
             "не активирует VPN-доступ. Открой приложение для просмотра тарифов.</i>"
         )
     elif section == "profile":
+        await community_profile(update, context)
+        return
         user = query.from_user
         username = f"@{user.username}" if user.username else "не указан"
         message = (
@@ -2900,6 +2904,9 @@ def main():
     application.add_handler(MessageHandler(filters.ChatType.GROUPS & ~filters.COMMAND, moderate_group_message))
     from giveaways import register as register_giveaways
     register_giveaways(application, db_connection, os.getenv("FROST_OWNER_ID", "").strip())
+    global community_referral, community_profile
+    from community import register as register_community
+    community_referral, community_profile = register_community(application, db_connection, os.getenv("FROST_OWNER_ID", "").strip())
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:"))
     application.add_handler(CallbackQueryHandler(admin_invitation_callback, pattern=r"^admin_invite:"))
