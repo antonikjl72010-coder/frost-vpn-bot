@@ -3189,6 +3189,7 @@ def create_api_app():
         auth, error = require_role("owner")
         if error:
             return error
+        init_moderation_db()
         actor, _ = auth
         if request.method == "POST":
             body = request.get_json(silent=True) or {}
@@ -3236,6 +3237,7 @@ def create_api_app():
         auth, error = require_role("owner")
         if error:
             return error
+        init_moderation_db()
         if target_id == int(os.getenv("FROST_OWNER_ID", "0") or 0):
             return jsonify({"error": "cannot_change_owner"}), 403
         with db_connection() as connection:
@@ -3255,6 +3257,7 @@ def create_api_app():
         auth, error = require_role("owner")
         if error:
             return error
+        init_moderation_db()
         if target_id == int(os.getenv("FROST_OWNER_ID", "0") or 0):
             return jsonify({"error": "cannot_change_owner"}), 403
         body = request.get_json(silent=True) or {}
