@@ -3383,6 +3383,13 @@ async def taskdone_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             VALUES(?,?,'pending',?)
         """, (user.id, task_id, now))
         row = c.execute("SELECT status FROM admin_task_completions WHERE user_id=? AND task_id=?", (user.id, task_id)).fetchone()
+        if row["status"] == "rejected":
+            c.execute("""
+                UPDATE admin_task_completions
+                SET status='pending', submitted_at=?, reviewed_by=NULL, reviewed_at=NULL
+                WHERE user_id=? AND task_id=? AND status='rejected'
+            """, (now, user.id, task_id))
+            row = {"status": "pending"}
     await update.effective_message.reply_text("Задание отправлено владельцу на проверку." if row["status"]=="pending" else "Это задание уже обработано.")
 
 async def taskapprove_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
