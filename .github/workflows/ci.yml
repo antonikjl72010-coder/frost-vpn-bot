@@ -1,0 +1,35 @@
+name: FrostVPN backend checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  python-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Compile all Python files
+        run: python -m compileall -q .
+      - name: Import application modules
+        run: |
+          python - <<'PY'
+          import main
+          import changelog
+          import admin_tools
+          import community
+          import engagement
+          import giveaways
+          print("Backend imports: OK")
+          print("Changelog entries:", len(changelog.get_changelog()))
+          PY
