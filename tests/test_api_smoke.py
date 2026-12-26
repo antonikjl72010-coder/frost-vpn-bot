@@ -85,10 +85,17 @@ class FrostVPNApiSmokeTests(unittest.TestCase):
                     bonus_gb,bonus_month,last_reset_month)
                    VALUES (8352668304,0,'free',NULL,NULL,30,987654321,7,'2026-12','2026-11')"""
             )
-        with patch.object(main, "require_role", return_value=(({"id": 999}, "admin"), None)):
+        with main.db_connection() as connection:
+            connection.execute(
+                """INSERT OR REPLACE INTO app_admins
+                   (user_id,added_by,created_at,role)
+                   VALUES (999,999,'2026-12-26','admin')"""
+            )
+        with patch.object(main, "verify_telegram_init_data", return_value={"id": 999}):
             response = self.client.post(
                 "/webapp/admin/users/8352668304/subscription",
-                json={"action": "set_plan", "plan": "frost_mini", "days": 30, "quota_gb": 10},
+                json={"initData": "test-signed-data", "action": "set_plan",
+                      "plan": "frost_mini", "days": 30, "quota_gb": 10},
             )
         self.assertEqual(response.status_code, 200, response.get_json())
         with main.db_connection() as connection:
