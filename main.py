@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "6.6"
+APP_VERSION = "6.7"
 
 
 @contextmanager
