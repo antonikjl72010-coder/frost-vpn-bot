@@ -2507,6 +2507,9 @@ def create_api_app():
             "expires_at": new_expiry, "quota_gb": new_quota
         }), 200
 
+    from engagement import register as register_engagement
+    register_engagement(api, db_connection, verify_telegram_init_data)
+
     return api
 
 
