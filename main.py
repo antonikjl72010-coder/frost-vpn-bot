@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "9.2"
+APP_VERSION = "9.3"
 
 
 @contextmanager
@@ -51,6 +51,21 @@ def db_connection():
             yield connection
     finally:
         connection.close()
+
+
+def write_admin_audit(connection, action, subject_user_id, actor_id, actor_role, details=None, created_at=None):
+    """Write a compact admin event without secrets or raw Telegram initData."""
+    safe_details = dict(details or {})
+    safe_details.update({"actor": int(actor_id), "role": str(actor_role)})
+    connection.execute(
+        "INSERT INTO admin_audit (action, user_id, details, created_at) VALUES (?, ?, ?, ?)",
+        (
+            str(action)[:80],
+            int(subject_user_id or actor_id or 0),
+            json.dumps(safe_details, ensure_ascii=False, separators=(",", ":")),
+            created_at or datetime.now(timezone.utc).isoformat(),
+        ),
+    )
 
 
 def queue_user_notification(connection, user_id, category, title, message, created_at=None):
@@ -2522,7 +2537,7 @@ def create_api_app():
         auth, error = require_role("owner")
         if error:
             return error
-        actor, _ = auth
+        actor, actor_role = auth
         if request.method == "POST":
             body = request.get_json(silent=True) or {}
             try:
@@ -2559,6 +2574,12 @@ def create_api_app():
                     VALUES (?, ?, ?, ?, ?, ?)
                 """, (code_hash, actor["id"], created_at, expires_at, target_user_id, target["username"]))
                 invitation_id = cursor.lastrowid
+                write_admin_audit(
+                    connection, "admin_invitation_created", target_user_id,
+                    actor["id"], actor_role,
+                    {"invitation_id": invitation_id, "expires_at": expires_at},
+                    created_at,
+                )
             try:
                 send_admin_invitation_message(target_user_id, target_name, code, invitation_id, expires_at)
             except Exception as send_error:
@@ -2584,12 +2605,23 @@ def create_api_app():
         auth, error = require_role("owner")
         if error:
             return error
+        actor, actor_role = auth
         now = datetime.now(timezone.utc).isoformat()
         with db_connection() as connection:
+            invitation = connection.execute(
+                "SELECT target_user_id FROM admin_invitations WHERE id=?",
+                (invitation_id,),
+            ).fetchone()
             cursor = connection.execute("""
                 UPDATE admin_invitations SET revoked_at = ?
                 WHERE id = ? AND used_by IS NULL AND revoked_at IS NULL
             """, (now, invitation_id))
+            if cursor.rowcount:
+                write_admin_audit(
+                    connection, "admin_invitation_revoked",
+                    invitation["target_user_id"] if invitation else actor["id"],
+                    actor["id"], actor_role, {"invitation_id": invitation_id}, now,
+                )
         if cursor.rowcount == 0:
             return jsonify({"error": "invitation_not_active"}), 409
         return jsonify({"ok": True}), 200
@@ -3257,7 +3289,7 @@ def create_api_app():
         if error:
             return error
         init_moderation_db()
-        actor, _ = auth
+        actor, actor_role = auth
         if request.method == "POST":
             body = request.get_json(silent=True) or {}
             try:
@@ -3279,6 +3311,11 @@ def create_api_app():
                     "ON CONFLICT(user_id) DO UPDATE SET role=excluded.role",
                     (target_id, actor["id"], now, rank),
                 )
+                if old_role != rank:
+                    write_admin_audit(
+                        connection, "admin_rank_changed", target_id, actor["id"],
+                        actor_role, {"from": old_role, "to": rank}, now,
+                    )
             notification_sent = False
             if old_role != rank:
                 with db_connection() as c:
@@ -3307,13 +3344,19 @@ def create_api_app():
         init_moderation_db()
         if target_id == int(os.getenv("FROST_OWNER_ID", "0") or 0):
             return jsonify({"error": "cannot_change_owner"}), 403
+        actor, actor_role = auth
+        now = datetime.now(timezone.utc).isoformat()
         with db_connection() as connection:
             previous = connection.execute("SELECT role FROM app_admins WHERE user_id=?", (target_id,)).fetchone()
             if previous is None:
                 return jsonify({"error": "admin_not_found"}), 404
             connection.execute("DELETE FROM app_admins WHERE user_id = ?", (target_id,))
+            write_admin_audit(
+                connection, "admin_removed", target_id, actor["id"], actor_role,
+                {"from": previous["role"] or "admin", "to": "user"}, now,
+            )
         with db_connection() as c:
-            c.execute("INSERT INTO admin_rank_history(user_id,old_role,new_role,reason,created_at) VALUES(?,?,?,?,?)", (target_id,previous["role"] or "admin","user","manual",datetime.now(timezone.utc).isoformat()))
+            c.execute("INSERT INTO admin_rank_history(user_id,old_role,new_role,reason,created_at) VALUES(?,?,?,?,?)", (target_id,previous["role"] or "admin","user","manual",now))
         notification_sent = send_role_change_notification(target_id, previous["role"] or "admin", "user", auth[0]["id"])
         return jsonify({"ok": True, "notification_sent": notification_sent}), 200
 
@@ -3331,6 +3374,8 @@ def create_api_app():
         rank = str(body.get("role", "")).strip()
         if rank not in ADMIN_RANKS or rank in ("user", "owner"):
             return jsonify({"error": "invalid_admin_rank"}), 400
+        actor, actor_role = auth
+        now = datetime.now(timezone.utc).isoformat()
         with db_connection() as connection:
             previous = connection.execute("SELECT role FROM app_admins WHERE user_id=?", (target_id,)).fetchone()
             if previous is None:
@@ -3339,8 +3384,12 @@ def create_api_app():
             if old_role == rank:
                 return jsonify({"ok": True, "user_id": target_id, "role": rank, "notification_sent": False, "unchanged": True}), 200
             connection.execute("UPDATE app_admins SET role=? WHERE user_id=?", (rank, target_id))
+            write_admin_audit(
+                connection, "admin_rank_changed", target_id, actor["id"],
+                actor_role, {"from": old_role, "to": rank}, now,
+            )
         with db_connection() as c:
-            c.execute("INSERT INTO admin_rank_history(user_id,old_role,new_role,reason,created_at) VALUES(?,?,?,?,?)", (target_id,old_role,rank,"manual",datetime.now(timezone.utc).isoformat()))
+            c.execute("INSERT INTO admin_rank_history(user_id,old_role,new_role,reason,created_at) VALUES(?,?,?,?,?)", (target_id,old_role,rank,"manual",now))
         notification_sent = send_role_change_notification(target_id, old_role, rank, auth[0]["id"])
         return jsonify({"ok": True, "user_id": target_id, "role": rank,
                         "notification_sent": notification_sent}), 200
@@ -3367,7 +3416,12 @@ def create_api_app():
                 or days < 1 or days > 3650 or quota < 1 or quota > 100000):
                 return jsonify({"error": "plan_values_out_of_range"}), 400
             now = datetime.now(timezone.utc).isoformat()
+            actor, actor_role = auth
             with db_connection() as connection:
+                previous = connection.execute(
+                    "SELECT title,price_rub,duration_days,quota_gb,active FROM subscription_plans WHERE code=?",
+                    (code,),
+                ).fetchone()
                 connection.execute("""
                     INSERT INTO subscription_plans
                         (code, title, price_rub, duration_days, quota_gb, active, updated_at)
@@ -3376,6 +3430,14 @@ def create_api_app():
                         price_rub=excluded.price_rub, duration_days=excluded.duration_days,
                         quota_gb=excluded.quota_gb, active=1, updated_at=excluded.updated_at
                 """, (code, title, price, days, quota, now))
+                write_admin_audit(
+                    connection, "plan_created" if previous is None else "plan_updated",
+                    actor["id"], actor["id"], actor_role,
+                    {"code": code, "before": dict(previous) if previous else None,
+                     "after": {"title": title, "price_rub": price,
+                               "duration_days": days, "quota_gb": quota, "active": True}},
+                    now,
+                )
             return jsonify({"ok": True}), 200
         with db_connection() as connection:
             rows = connection.execute(
@@ -3406,6 +3468,7 @@ def create_api_app():
                 or max_uses < 1 or max_uses > 100000 or (days == 0 and bonus == 0)):
                 return jsonify({"error": "promo_values_out_of_range"}), 400
             now = datetime.now(timezone.utc).isoformat()
+            actor, actor_role = auth
             with db_connection() as connection:
                 try:
                     connection.execute("""
@@ -3415,6 +3478,11 @@ def create_api_app():
                     """, (code, days, bonus, max_uses, expires_at, actor["id"], now))
                 except sqlite3.IntegrityError:
                     return jsonify({"error": "promo_code_exists"}), 409
+                write_admin_audit(
+                    connection, "promo_created", actor["id"], actor["id"], actor_role,
+                    {"code": code, "days": days, "bonus_gb": bonus,
+                     "max_uses": max_uses, "expires_at": expires_at}, now,
+                )
             return jsonify({"ok": True, "code": code}), 200
         with db_connection() as connection:
             rows = connection.execute("""
@@ -3430,8 +3498,21 @@ def create_api_app():
         auth, error = require_role("senior_admin")
         if error:
             return error
+        actor, actor_role = auth
+        normalized_code = code.upper()
+        now = datetime.now(timezone.utc).isoformat()
         with db_connection() as connection:
-            connection.execute("UPDATE promo_codes SET active = 0 WHERE code = ?", (code.upper(),))
+            cursor = connection.execute(
+                "UPDATE promo_codes SET active = 0 WHERE code = ? AND active = 1",
+                (normalized_code,),
+            )
+            if cursor.rowcount:
+                write_admin_audit(
+                    connection, "promo_disabled", actor["id"], actor["id"],
+                    actor_role, {"code": normalized_code}, now,
+                )
+        if cursor.rowcount == 0:
+            return jsonify({"error": "promo_not_active_or_not_found"}), 404
         return jsonify({"ok": True}), 200
 
     @api.route("/webapp/promos/redeem", methods=["POST", "OPTIONS"])
