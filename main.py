@@ -493,6 +493,10 @@ def init_db():
         profile_columns = {row["name"] for row in connection.execute("PRAGMA table_info(telegram_profiles)").fetchall()}
         if "photo_url" not in profile_columns:
             connection.execute("ALTER TABLE telegram_profiles ADD COLUMN photo_url TEXT")
+        if "display_name" not in profile_columns:
+            connection.execute("ALTER TABLE telegram_profiles ADD COLUMN display_name TEXT")
+        if "preferences_json" not in profile_columns:
+            connection.execute("ALTER TABLE telegram_profiles ADD COLUMN preferences_json TEXT NOT NULL DEFAULT '{}'")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS subscription_plans (
                 code TEXT PRIMARY KEY,
@@ -718,6 +722,17 @@ async def start(
     if update.effective_user:
         community_referral(update.effective_user.id, context.args)
     first_name = escape(update.effective_user.first_name if update.effective_user else "друг")
+    if update.effective_user:
+        try:
+            with db_connection() as connection:
+                saved_profile = connection.execute(
+                    "SELECT display_name FROM telegram_profiles WHERE user_id=?",
+                    (update.effective_user.id,),
+                ).fetchone()
+            if saved_profile and saved_profile["display_name"]:
+                first_name = escape(saved_profile["display_name"])
+        except Exception as error:
+            print(f"Could not load personalized welcome name: {error}")
     keyboard = main_menu_keyboard()
     welcome_message = await update.message.reply_text(
         build_welcome_text(first_name),
@@ -1168,6 +1183,84 @@ def create_api_app():
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
         response.headers["Vary"] = "Origin"
         return response
+
+    @api.route("/webapp/profile", methods=["GET", "POST", "OPTIONS"])
+    def webapp_profile():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        body = request.get_json(silent=True) or {}
+        init_data = request.headers.get("X-Telegram-Init-Data", "") or body.get("initData", "")
+        telegram_user = verify_telegram_init_data(init_data)
+        if not telegram_user:
+            return jsonify({"error": "invalid_telegram_auth"}), 401
+
+        user_id = telegram_user["id"]
+        now = datetime.now(timezone.utc).isoformat()
+        with db_connection() as connection:
+            connection.execute("""
+                INSERT INTO telegram_profiles (user_id, username, first_name, last_name, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    username=excluded.username,
+                    first_name=excluded.first_name,
+                    last_name=excluded.last_name,
+                    updated_at=excluded.updated_at
+            """, (user_id, telegram_user.get("username"), telegram_user.get("first_name"),
+                  telegram_user.get("last_name"), now))
+            if request.method == "POST":
+                display_name = body.get("displayName", "")
+                if not isinstance(display_name, str):
+                    return jsonify({"error": "invalid_display_name"}), 400
+                display_name = " ".join(display_name.split())[:24]
+                incoming = body.get("preferences", {})
+                if not isinstance(incoming, dict):
+                    return jsonify({"error": "invalid_preferences"}), 400
+                allowed = {
+                    "accent": {"blue", "green", "purple", "rose"},
+                    "density": {"comfortable", "compact"},
+                }
+                clean = {}
+                for key, choices in allowed.items():
+                    value = incoming.get(key)
+                    if value in choices:
+                        clean[key] = value
+                if isinstance(incoming.get("reducedMotion"), bool):
+                    clean["reducedMotion"] = incoming["reducedMotion"]
+                valid_favorites = {"profile", "subscription", "servers", "payments", "activity",
+                                   "notifications", "support", "intelligence", "command", "whatsnew"}
+                favorites = incoming.get("favorites")
+                if isinstance(favorites, list):
+                    clean["favorites"] = list(dict.fromkeys(
+                        item for item in favorites if isinstance(item, str) and item in valid_favorites
+                    ))[:6]
+                connection.execute("""
+                    UPDATE telegram_profiles
+                    SET display_name=?, preferences_json=?, updated_at=?
+                    WHERE user_id=?
+                """, (display_name or None, json.dumps(clean, ensure_ascii=False), now, user_id))
+            row = connection.execute("""
+                SELECT user_id, username, first_name, last_name, photo_url,
+                       display_name, preferences_json, updated_at
+                FROM telegram_profiles WHERE user_id=?
+            """, (user_id,)).fetchone()
+
+        try:
+            preferences = json.loads(row["preferences_json"] or "{}")
+        except (TypeError, ValueError):
+            preferences = {}
+        return jsonify({
+            "ok": True,
+            "profile": {
+                "id": row["user_id"],
+                "username": row["username"],
+                "first_name": row["first_name"],
+                "last_name": row["last_name"],
+                "photo_url": row["photo_url"],
+                "display_name": row["display_name"] or "",
+                "preferences": preferences,
+                "updated_at": row["updated_at"],
+            },
+        }), 200
 
     @api.route("/changelog", methods=["GET", "OPTIONS"])
     def public_changelog():
