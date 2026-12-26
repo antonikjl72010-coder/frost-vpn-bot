@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from html import escape
 from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as K
 from telegram.constants import ParseMode
-from telegram.ext import CommandHandler, CallbackQueryHandler
+from telegram.ext import CommandHandler, CallbackQueryHandler, filters
 
 def register(app, db, owner_id):
     def now(): return datetime.now(timezone.utc).isoformat()
@@ -96,5 +96,5 @@ def register(app, db, owner_id):
         if not await allowed(update): return
         await update.effective_message.reply_text("🛡 Инструменты администратора\n/adminstats — статистика\n/finduser ID или @username — поиск\n/broadcast текст — рассылка с подтверждением\n/adminlog — история этих действий")
     for cmd,fn in (("admin",helpadmin),("adminstats",stats),("finduser",search),("broadcast",broadcast),("adminlog",history)):
-        app.add_handler(CommandHandler(cmd,fn))
+        app.add_handler(CommandHandler(cmd,fn,filters=filters.ChatType.PRIVATE))
     app.add_handler(CallbackQueryHandler(confirm,pattern=r"^admcast:(yes|no):[0-9a-f]+$"))
