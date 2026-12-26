@@ -1848,7 +1848,7 @@ def create_api_app():
         now = datetime.now(timezone.utc)
         with db_connection() as c:
             cur = c.execute("INSERT INTO giveaways(creator,prize,winners_count,created_at,ends_at,channel_id,status,announce_pending) VALUES(?,?,?,?,?,?,'open',1)",
-                            (int(auth["id"]), prize, count, now.isoformat(), (now+timedelta(hours=hours)).isoformat(), dest))
+                            (int(auth[0]["id"]), prize, count, now.isoformat(), (now+timedelta(hours=hours)).isoformat(), dest))
             gid = cur.lastrowid
         return jsonify(ok=True, id=gid, publication="queued")
 
