@@ -1,5 +1,8 @@
 """Free, demo-only giveaways for the Telegram bot."""
 import secrets
+import os
+from html import escape
+from telegram.constants import ParseMode
 from datetime import datetime, timezone
 from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as K
 from telegram.ext import CommandHandler, CallbackQueryHandler
@@ -64,7 +67,30 @@ def register(app, db, owner_id):
             with db() as c:
                 cur=c.execute("INSERT INTO giveaways(creator,prize,winners_count,created_at) VALUES(?,?,?,?)",(uid,PRIZES[i],n,now()))
                 gid=cur.lastrowid
-            await show(q,f"✅ Розыгрыш #{gid} открыт!\nПриз: {PRIZES[i]}\nПобедителей: {n}\nУчастники найдут его в /giveaway.",back)
+            channel = os.getenv("FROST_GIVEAWAY_CHANNEL_ID", "").strip()
+            if not channel:
+                await show(q, f"⚠️ Розыгрыш #{gid} создан, но канал не настроен: FROST_GIVEAWAY_CHANNEL_ID.", back)
+                return
+            try:
+                me = await context.bot.get_me()
+                url = f"https://t.me/{me.username}?start=give_{gid}"
+                await context.bot.send_message(
+                    chat_id=channel,
+                    text=("❄️ <b>FROSTVPN</b> • 🎁 <b>РОЗЫГРЫШ</b>\n"
+                          "━━━━━━━━━━━━━━━━━━━━\n\n"
+                          f"🏆 <b>Приз:</b> {escape(PRIZES[i])}\n"
+                          f"👥 <b>Победителей:</b> {n}\n"
+                          f"🎟 <b>Номер:</b> #{gid}\n\n"
+                          "✨ Участие бесплатное!\n"
+                          "Нажми кнопку ниже, чтобы участвовать.\n\n"
+                          "🧪 <i>Призы демонстрационные.</i>\n"
+                          "━━━━━━━━━━━━━━━━━━━━\n💙 <b>FrostVPN</b>"),
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=K([[B("🎉 Участвовать", url=url)]])
+                )
+                await show(q, f"✅ Розыгрыш #{gid} опубликован в канале!", back)
+            except Exception:
+                await show(q, f"⚠️ Розыгрыш #{gid} создан, но публикация не удалась. Проверь ID канала и права бота.", back)
         elif action in ("list","manage"):
             with db() as c:
                 rows=c.execute("SELECT * FROM giveaways WHERE status='open' ORDER BY id DESC LIMIT 40").fetchall()
@@ -101,5 +127,18 @@ def register(app, db, owner_id):
                 msg+="Завершён.\nПобедители (ID): "+(", ".join(winners) or "нет")
                 msg+="\nПризы демонстрационные, автоматически не выдаются."
             await show(q,msg,buttons+back)
+    async def start_giveaway(update, context):
+        gid = int(context.args[0][5:])
+        with db() as c:
+            r = c.execute("SELECT * FROM giveaways WHERE id=?", (gid,)).fetchone()
+        if not r or r["status"] != "open":
+            await update.effective_message.reply_text("Розыгрыш не найден или уже завершён.")
+            return
+        await update.effective_message.reply_text(
+            f"🎁 Розыгрыш #{gid}\n🏆 Приз: {r['prize']}\n👥 Победителей: {r['winners_count']}",
+            reply_markup=kb([[("🎟 Участвовать","give:join:"+str(gid))]]))
+    from telegram.ext import filters
+    app.add_handler(CommandHandler("start", start_giveaway,
+        filters=filters.Regex(r"^/start(?:@\w+)? give_\d+$")))
     app.add_handler(CommandHandler("giveaway",menu))
     app.add_handler(CallbackQueryHandler(cb,pattern=r"^give:"))
