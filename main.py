@@ -1131,7 +1131,7 @@ def create_api_app():
         response.headers["Access-Control-Allow-Origin"] = (
             "https://antonikjl72010-coder.github.io"
         )
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Telegram-Init-Data"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Telegram-Init-Data, Cache-Control"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
         response.headers["Vary"] = "Origin"
         return response
