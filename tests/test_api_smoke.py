@@ -195,6 +195,22 @@ class FrostVPNApiSmokeTests(unittest.TestCase):
             next(task for task in listing.get_json()["tasks"] if task["key"] == "daily")["claimed"]
         )
 
+    def test_community_returns_server_calculated_achievements(self):
+        response = self.client.post(
+            "/webapp/community",
+            json={"initData": "test-signed-data:70004", "action": "list"},
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertTrue(payload["demo_only"])
+        self.assertEqual(payload["points"], 0)
+        self.assertEqual(payload["achievement_count"], 0)
+        self.assertGreaterEqual(len(payload["achievements"]), 6)
+        self.assertTrue(all(
+            {"key", "icon", "title", "description", "unlocked"} <= set(item)
+            for item in payload["achievements"]
+        ))
+
     def test_community_task_requires_completion(self):
         response = self.client.post(
             "/webapp/community",
