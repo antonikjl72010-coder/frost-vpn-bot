@@ -474,6 +474,13 @@ def main_menu_keyboard():
     ])
 
 
+def back_menu_keyboard():
+    """Return a consistent navigation button for submenu screens."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("⬅️ Главное меню", callback_data="menu:home")]
+    ])
+
+
 async def start(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
