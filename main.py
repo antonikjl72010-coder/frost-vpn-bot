@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "6.3"
+APP_VERSION = "6.4"
 
 
 @contextmanager
@@ -1133,10 +1133,11 @@ def create_api_app():
             return ("", 204)
 
         body = request.get_json(silent=True) or {}
-        user = verify_telegram_init_data(
+        init_data = (
             body.get("initData", "") if request.method == "POST"
             else request.args.get("initData", "")
         )
+        user = verify_telegram_init_data(init_data)
         if user is None:
             return jsonify({"error": "invalid_or_expired_init_data"}), 401
 
@@ -1154,21 +1155,47 @@ def create_api_app():
             )
 
             if request.method == "POST":
-                preferences = body.get("preferences")
-                if not isinstance(preferences, dict):
-                    return jsonify({"error": "invalid_preferences"}), 400
-                telegram_enabled = preferences.get("telegram")
-                app_enabled = preferences.get("app")
-                if not isinstance(telegram_enabled, bool) or not isinstance(app_enabled, bool):
-                    return jsonify({"error": "preferences_must_be_boolean"}), 400
-                connection.execute(
-                    """
-                    UPDATE notification_preferences
-                    SET telegram_enabled = ?, app_enabled = ?, updated_at = ?
-                    WHERE user_id = ?
-                    """,
-                    (int(telegram_enabled), int(app_enabled), now_text, user_id),
-                )
+                action = str(body.get("action", "preferences")).strip().lower()
+                if action == "mark_read":
+                    try:
+                        notification_id = int(body.get("notification_id", 0))
+                    except (TypeError, ValueError):
+                        return jsonify({"error": "invalid_notification_id"}), 400
+                    if notification_id <= 0:
+                        return jsonify({"error": "invalid_notification_id"}), 400
+                    connection.execute(
+                        """
+                        UPDATE notifications SET read_at = ?
+                        WHERE id = ? AND user_id = ? AND read_at IS NULL
+                        """,
+                        (now_text, notification_id, user_id),
+                    )
+                elif action == "mark_all_read":
+                    connection.execute(
+                        """
+                        UPDATE notifications SET read_at = ?
+                        WHERE user_id = ? AND read_at IS NULL
+                        """,
+                        (now_text, user_id),
+                    )
+                elif action == "preferences":
+                    preferences = body.get("preferences")
+                    if not isinstance(preferences, dict):
+                        return jsonify({"error": "invalid_preferences"}), 400
+                    telegram_enabled = preferences.get("telegram")
+                    app_enabled = preferences.get("app")
+                    if not isinstance(telegram_enabled, bool) or not isinstance(app_enabled, bool):
+                        return jsonify({"error": "preferences_must_be_boolean"}), 400
+                    connection.execute(
+                        """
+                        UPDATE notification_preferences
+                        SET telegram_enabled = ?, app_enabled = ?, updated_at = ?
+                        WHERE user_id = ?
+                        """,
+                        (int(telegram_enabled), int(app_enabled), now_text, user_id),
+                    )
+                else:
+                    return jsonify({"error": "unknown_action"}), 400
 
             pref = connection.execute(
                 """
@@ -1185,6 +1212,10 @@ def create_api_app():
                 """,
                 (user_id,),
             ).fetchall()
+            unread_count = connection.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL",
+                (user_id,),
+            ).fetchone()[0]
 
         return jsonify({
             "preferences": {
@@ -1202,6 +1233,7 @@ def create_api_app():
                 }
                 for row in rows
             ],
+            "unread_count": unread_count,
             "mode": "notification_center_ready_events_pending",
         }), 200
 
