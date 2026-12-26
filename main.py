@@ -875,6 +875,19 @@ def create_api_app():
                     (user_id,),
                 )
                 details = {"before": old_state, "after": {"active": False}}
+            elif action == "set_plan":
+                code = str(body.get("plan", "")).strip().lower()
+                plan = connection.execute(
+                    "SELECT code, duration_days, quota_gb FROM subscription_plans WHERE code=? AND active=1",
+                    (code,),
+                ).fetchone()
+                if plan is None:
+                    return jsonify({"error": "plan_not_found_or_inactive"}), 404
+                expiry = (now + timedelta(days=int(plan["duration_days"]))).isoformat()
+                connection.execute(
+                    "UPDATE users SET active=1, plan=?, started_at=?, expires_at=?, quota_gb=?, used_bytes=0, bonus_gb=0, bonus_month=? WHERE user_id=?",
+                    (code, now.isoformat(), expiry, int(plan["quota_gb"]), now.strftime("%Y-%m"), user_id),
+                )
             elif action == "extend_days":
                 try:
                     days = int(body.get("days", 0))
