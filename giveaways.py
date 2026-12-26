@@ -13,6 +13,18 @@ PRIZES = ["7 дней подписки", "14 дней подписки", "30 д�
 DURATIONS = {"1 час": 1, "1 день": 24, "3 дня": 72, "7 дней": 168}
 log = logging.getLogger(__name__)
 
+THEMES = {"frost": "❄️ FROSTVPN • РОЗЫГРЫШ", "gold": "🏆 FROSTVPN • ПРИЗОВОЙ РОЗЫГРЫШ", "night": "🌙 FROSTVPN • РОЗЫГРЫШ"}
+
+def announcement(r):
+    heading = THEMES.get(r["theme"], THEMES["frost"])
+    end = datetime.fromisoformat(r["ends_at"]).strftime("%d.%m.%Y %H:%M UTC")
+    extra = escape(r["custom_text"] or "")
+    return (f"<b>{heading}</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🏆 <b>Приз:</b> {escape(r['prize'])}\n👥 <b>Победителей:</b> {r['winners_count']}\n"
+            f"🎟 <b>Номер:</b> #{r['id']}\n⏳ <b>До:</b> {end}\n"
+            + (f"\n{extra}\n" if extra else "")
+            + "\n✨ Участие бесплатное!\n🧪 <i>Призы демонстрационные.</i>\n━━━━━━━━━━━━━━━━━━━━")
+
 def register(app, db, owner_id):
     def now():
         return datetime.now(timezone.utc)
@@ -29,7 +41,7 @@ def register(app, db, owner_id):
           winner INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(giveaway_id,user_id));
         """)
         cols = {r["name"] for r in c.execute("PRAGMA table_info(giveaways)")}
-        for name, typ in (("ends_at","TEXT"),("result_pending","INTEGER NOT NULL DEFAULT 0"),("channel_id","TEXT"),("announce_pending","INTEGER NOT NULL DEFAULT 0")):
+        for name, typ in (("ends_at","TEXT"),("result_pending","INTEGER NOT NULL DEFAULT 0"),("channel_id","TEXT"),("announce_pending","INTEGER NOT NULL DEFAULT 0"),("theme","TEXT NOT NULL DEFAULT 'frost'"),("custom_text","TEXT NOT NULL DEFAULT ''")):
             if name not in cols:
                 c.execute(f"ALTER TABLE giveaways ADD COLUMN {name} {typ}")
     def admin(uid):
@@ -91,9 +103,7 @@ def register(app, db, owner_id):
                 url = f"https://t.me/{me.username}?start=give_{r['id']}"
                 end = datetime.fromisoformat(r["ends_at"]).strftime("%d.%m.%Y %H:%M UTC")
                 await bot.send_message(chat_id=r["channel_id"], parse_mode=ParseMode.HTML,
-                    text=(f"❄️ <b>FROSTVPN • РОЗЫГРЫШ</b>\n🎁 {escape(r['prize'])}\n"
-                          f"👥 Победителей: {r['winners_count']}\n🎟 #{r['id']}\n⏳ До: {end}\n"
-                          "Участие бесплатное. Призы демонстрационные."),
+                    text=announcement(r),
                     reply_markup=K([[B("🎉 Участвовать", url=url)]]))
                 with db() as c:
                     c.execute("UPDATE giveaways SET announce_pending=0 WHERE id=?", (r["id"],))
