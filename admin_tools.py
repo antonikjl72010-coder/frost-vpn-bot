@@ -112,9 +112,9 @@ def register(app, db, owner_id):
 
     async def news(update,context):
         if not await allowed(update): return
-        chat_id = __import__("os").getenv("FROST_ADMIN_NEWS_CHAT_ID", "").strip()
+        chat_id = __import__("os").getenv("FROST_PUBLIC_NEWS_CHAT_ID", "").strip()
         if not chat_id:
-            await update.effective_message.reply_text("⚠️ Не задан FROST_ADMIN_NEWS_CHAT_ID в переменных окружения.")
+            await update.effective_message.reply_text("⚠️ Не задан FROST_PUBLIC_NEWS_CHAT_ID в переменных окружения.")
             return
         msg = " ".join(context.args).strip()
         if not msg or len(msg)>3500:
@@ -148,12 +148,12 @@ def register(app, db, owner_id):
         try:
             sent=await context.bot.send_message(
                 chat_id=chat_id,
-                text="📢 FrostVPN · Новости администрации\n\n"+msg,
+                text="📢 FrostVPN · Официальные новости\n\n"+msg,
                 disable_web_page_preview=True,
             )
         except Exception as error:
             audit(uid,"channel_news_failed",str(error)[:300])
-            await q.edit_message_text("❌ Не удалось опубликовать новость. Проверь FROST_ADMIN_NEWS_CHAT_ID и права бота в канале.")
+            await q.edit_message_text("❌ Не удалось опубликовать новость. Проверь FROST_PUBLIC_NEWS_CHAT_ID и права бота в публичном канале.")
             return
         audit(uid,"channel_news_published",f"message_id={sent.message_id}")
         await q.edit_message_text("✅ Новость опубликована в канале FrostVPN.")
