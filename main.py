@@ -523,6 +523,8 @@ def init_db():
         """)
         connection.execute("CREATE INDEX IF NOT EXISTS idx_test_payments_created ON test_payments(created_at DESC)")
         payment_columns = {row["name"] for row in connection.execute("PRAGMA table_info(test_payments)").fetchall()}
+        if "configurator" not in payment_columns:
+            connection.execute("ALTER TABLE test_payments ADD COLUMN configurator TEXT NOT NULL DEFAULT 'happ'")
         if "payment_method" not in payment_columns:
             connection.execute("ALTER TABLE test_payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'demo'")
         if "amount_stars" not in payment_columns:
@@ -2873,6 +2875,9 @@ def create_api_app():
 
             if action == "create":
                 plan_code = str(body.get("plan_code", "")).strip().lower()
+                configurator = str(body.get("configurator", "happ")).strip().lower()
+                if configurator not in {"happ", "incy"}:
+                    return jsonify({"error": "invalid_configurator"}), 400
                 raw_payment_method = body.get("payment_method")
                 payment_method_value = str(raw_payment_method or "").strip().lower()
                 payment_method_aliases = {
@@ -2914,6 +2919,7 @@ def create_api_app():
                     VALUES (?,?,?,?,?,?,'pending','test_only',?,?,?,?)
                 """, (payment_ref,user["id"],plan["code"],plan["title"],
                       int(plan["price_rub"]), int(plan["price_stars"]), now, now, payment_method, expires_at))
+                connection.execute("UPDATE test_payments SET configurator=? WHERE id=?", (configurator, cursor.lastrowid))
                 connection.execute("""
                     INSERT INTO frost_user_events(user_id,event_type,title,description,created_at)
                     VALUES(?,?,?,?,?)
@@ -2948,7 +2954,7 @@ def create_api_app():
 
             rows = connection.execute("""
                 SELECT id,payment_ref,plan_code,plan_title,amount_rub,amount_stars,status,
-                       mode,payment_method,created_at,updated_at,expires_at
+                       mode,payment_method,configurator,created_at,updated_at,expires_at
                 FROM test_payments
                 WHERE user_id=?
                 ORDER BY id DESC LIMIT 100
