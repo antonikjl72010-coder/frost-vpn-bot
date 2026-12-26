@@ -2791,9 +2791,12 @@ def create_api_app():
             clean["host"] = value.strip()
         if "port" in body:
             value = body["port"]
-            if type(value) is not int or not 1 <= value <= 65535:
+            if value in (None, ""):
+                clean["port"] = None
+            elif type(value) is int and 1 <= value <= 65535:
+                clean["port"] = value
+            else:
                 return jsonify({"error": "invalid_port"}), 400
-            clean["port"] = value
         for key, limit in (("reality_public_key", 256), ("reality_sni", 253), ("reality_short_id", 16)):
             if key in body:
                 value = body[key]
