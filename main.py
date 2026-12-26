@@ -180,6 +180,89 @@ async def send_user_notification(bot, user_id, category, title, message):
             print(f"Telegram notification failed for user {user_id}: {error}")
 
 
+def send_role_change_notification(target_user_id, old_role, new_role, actor_id=None):
+    """Send a private Telegram message when a FrostVPN team role changes."""
+    if not BOT_TOKEN:
+        return False
+
+    titles = {
+        "user": "Пользователь", "trainee": "Стажёр", "moderator": "Модератор",
+        "admin": "Администратор", "senior_admin": "Старший администратор",
+        "deputy_owner": "Заместитель владельца", "owner": "Владелец",
+    }
+    levels = {"user": 0, "trainee": 1, "moderator": 2, "admin": 3,
+              "senior_admin": 4, "deputy_owner": 5, "owner": 6}
+    old_role = old_role or "user"
+    new_role = new_role or "user"
+    old_title = titles.get(old_role, old_role)
+    new_title = titles.get(new_role, new_role)
+
+    bot_name = "FrostVPN"
+    try:
+        req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/getMe", method="GET")
+        with urlopen(req, timeout=8) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        if data.get("ok"):
+            bot_name = data.get("result", {}).get("first_name") or bot_name
+    except Exception as error:
+        print("Could not resolve bot display name:", error)
+
+    owner_id = os.getenv("FROST_OWNER_ID", "").strip()
+    actor_name = "владелец проекта"
+    if actor_id:
+        try:
+            with db_connection() as connection:
+                profile = connection.execute(
+                    "SELECT first_name,last_name,username FROM telegram_profiles WHERE user_id=?",
+                    (actor_id,),
+                ).fetchone()
+            if profile:
+                actor_name = " ".join(
+                    part for part in (profile["first_name"], profile["last_name"]) if part
+                ) or (("@" + profile["username"]) if profile["username"] else actor_name)
+        except Exception:
+            pass
+    if owner_id.isdigit() and actor_id == int(owner_id):
+        actor_name = "владелец бота"
+
+    if new_role == "user":
+        headline = "⛔ ВАС СНЯЛИ С ДОЛЖНОСТИ"
+        change = f"Ваша должность «{old_title}» в команде снята."
+    elif old_role == "user":
+        headline = "🎉 ВЫ НАЗНАЧЕНЫ В КОМАНДУ"
+        change = f"Владелец бота «{bot_name}» назначил вас на должность: «{new_title}»."
+    elif levels.get(new_role, 0) > levels.get(old_role, 0):
+        headline = "⬆️ ВАШУ ДОЛЖНОСТЬ ПОВЫСИЛИ"
+        change = f"Владелец бота «{bot_name}» повысил вашу должность: «{old_title}» → «{new_title}»."
+    else:
+        headline = "⬇️ ВАШУ ДОЛЖНОСТЬ ПОНИЗИЛИ"
+        change = f"Владелец бота «{bot_name}» понизил вашу должность: «{old_title}» → «{new_title}»."
+
+    message = (
+        f"❄️ <b>{escape(bot_name)}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"<b>{headline}</b>\n\n"
+        f"{escape(change)}\n\n"
+        f"👤 Кто изменил: <b>{escape(actor_name)}</b>\n"
+        f"🛡️ Ваша текущая должность: <b>{escape(new_title)}</b>\n\n"
+        "Если вы не ожидали этого изменения, обратитесь к владельцу проекта."
+    )
+    try:
+        payload = {"chat_id": int(target_user_id), "text": message, "parse_mode": "HTML"}
+        req = URLRequest(
+            "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(req, timeout=12) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        return bool(result.get("ok"))
+    except Exception as error:
+        print(f"Role-change notification failed for {target_user_id}: {error}")
+        return False
+
+
 def init_db():
     """Create the shared users table and apply compatible migrations."""
     with db_connection() as connection:
@@ -814,6 +897,8 @@ async def admin_invitation_callback(update: Update, context: ContextTypes.DEFAUL
                         "Тебе выданы права администратора FrostVPN. "
                         "Открой Mini App заново, чтобы увидеть панель управления."
                     )
+    if result_text and "Приглашение принято" in result_text:
+        send_role_change_notification(user_id, "user", "admin", invite["created_by"])
     await query.edit_message_text(result_text, parse_mode=ParseMode.HTML)
 
 
@@ -2317,6 +2402,7 @@ def create_api_app():
             connection.execute("""
                 INSERT INTO app_admins (user_id, added_by, created_at) VALUES (?, ?, ?)
             """, (user["id"], invite["created_by"], now_text))
+        send_role_change_notification(user["id"], "user", "admin", invite["created_by"])
         return jsonify({"ok": True, "role": "admin"}), 200
 
     @api.route("/webapp/admin/invitations/accept", methods=["POST", "OPTIONS"])
@@ -2355,6 +2441,7 @@ def create_api_app():
                 return jsonify({"error": "invitation_not_active"}), 409
             connection.execute("INSERT OR IGNORE INTO app_admins (user_id, added_by, created_at) VALUES (?, ?, ?)",
                                (user["id"], invite["created_by"], now_text))
+        send_role_change_notification(user["id"], "user", "admin", invite["created_by"])
         return jsonify({"ok": True, "role": "admin"}), 200
 
     @api.route("/webapp/admin/giveaways/create", methods=["POST", "OPTIONS"])
@@ -2905,12 +2992,18 @@ def create_api_app():
                 return jsonify({"error": "invalid_admin_rank"}), 400
             now = datetime.now(timezone.utc).isoformat()
             with db_connection() as connection:
+                previous = connection.execute("SELECT role FROM app_admins WHERE user_id=?", (target_id,)).fetchone()
+                old_role = previous["role"] if previous else "user"
                 connection.execute(
                     "INSERT INTO app_admins (user_id, added_by, created_at, role) VALUES (?, ?, ?, ?) "
                     "ON CONFLICT(user_id) DO UPDATE SET role=excluded.role",
                     (target_id, actor["id"], now, rank),
                 )
-            return jsonify({"ok": True, "user_id": target_id, "role": rank}), 200
+            notification_sent = False
+            if old_role != rank:
+                notification_sent = send_role_change_notification(target_id, old_role, rank, actor["id"])
+            return jsonify({"ok": True, "user_id": target_id, "role": rank,
+                            "notification_sent": notification_sent}), 200
         with db_connection() as connection:
             rows = connection.execute("""
                 SELECT a.user_id, a.added_by, a.created_at, a.role,
@@ -2932,8 +3025,12 @@ def create_api_app():
         if target_id == int(os.getenv("FROST_OWNER_ID", "0") or 0):
             return jsonify({"error": "cannot_change_owner"}), 403
         with db_connection() as connection:
+            previous = connection.execute("SELECT role FROM app_admins WHERE user_id=?", (target_id,)).fetchone()
+            if previous is None:
+                return jsonify({"error": "admin_not_found"}), 404
             connection.execute("DELETE FROM app_admins WHERE user_id = ?", (target_id,))
-        return jsonify({"ok": True}), 200
+        notification_sent = send_role_change_notification(target_id, previous["role"] or "admin", "user", auth[0]["id"])
+        return jsonify({"ok": True, "notification_sent": notification_sent}), 200
 
     @api.route("/webapp/admin/admins/<int:target_id>/rank", methods=["POST", "OPTIONS"])
     def webapp_set_admin_rank(target_id):
@@ -2949,10 +3046,16 @@ def create_api_app():
         if rank not in ADMIN_RANKS or rank in ("user", "owner"):
             return jsonify({"error": "invalid_admin_rank"}), 400
         with db_connection() as connection:
-            cursor = connection.execute("UPDATE app_admins SET role=? WHERE user_id=?", (rank, target_id))
-        if cursor.rowcount == 0:
-            return jsonify({"error": "admin_not_found"}), 404
-        return jsonify({"ok": True, "user_id": target_id, "role": rank}), 200
+            previous = connection.execute("SELECT role FROM app_admins WHERE user_id=?", (target_id,)).fetchone()
+            if previous is None:
+                return jsonify({"error": "admin_not_found"}), 404
+            old_role = previous["role"] or "admin"
+            if old_role == rank:
+                return jsonify({"ok": True, "user_id": target_id, "role": rank, "notification_sent": False, "unchanged": True}), 200
+            connection.execute("UPDATE app_admins SET role=? WHERE user_id=?", (rank, target_id))
+        notification_sent = send_role_change_notification(target_id, old_role, rank, auth[0]["id"])
+        return jsonify({"ok": True, "user_id": target_id, "role": rank,
+                        "notification_sent": notification_sent}), 200
 
     @api.route("/webapp/admin/plans", methods=["GET", "POST", "OPTIONS"])
     def webapp_admin_plans():
@@ -3401,7 +3504,8 @@ def evaluate_admin_promotion(user_id):
             INSERT INTO admin_rank_history(user_id,old_role,new_role,reason,created_at)
             VALUES(?,?,?,?,?)
         """, (user_id, current, next_role, "approved_tasks_activity_clean_record", now))
-        return next_role
+    send_role_change_notification(user_id, current, next_role, int(os.getenv("FROST_OWNER_ID", "0") or 0) or None)
+    return next_role
 
 async def rank_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
