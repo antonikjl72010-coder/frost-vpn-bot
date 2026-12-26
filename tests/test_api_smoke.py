@@ -86,6 +86,31 @@ class FrostVPNApiSmokeTests(unittest.TestCase):
         response = self.client.post("/webapp/payments", json={"action": "list"})
         self.assertEqual(response.status_code, 401)
 
+    def test_demo_payment_expires_after_ten_minutes_and_queues_notice(self):
+        now = main.datetime.now(main.timezone.utc)
+        created = (now - main.timedelta(minutes=11)).isoformat()
+        expiry = (now - main.timedelta(minutes=1)).isoformat()
+        with main.db_connection() as connection:
+            connection.execute("""
+                INSERT INTO test_payments
+                    (payment_ref,user_id,plan_code,plan_title,amount_rub,amount_stars,
+                     status,mode,created_at,updated_at,payment_method,expires_at)
+                VALUES ('TEST-EXPIRY-10M',70010,'frost_mini','Frost Mini',49,25,
+                        'pending','test_only',?,?, 'telegram_stars_demo',?)
+            """, (created, created, expiry))
+            expired_count = main.expire_pending_test_payments(connection, now)
+            payment = connection.execute(
+                "SELECT status FROM test_payments WHERE payment_ref='TEST-EXPIRY-10M'"
+            ).fetchone()
+            notice = connection.execute(
+                "SELECT title,message FROM notifications WHERE user_id=70010 ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(expired_count, 1)
+        self.assertEqual(payment["status"], "expired")
+        self.assertIsNotNone(notice)
+        self.assertIn("истёк", notice["title"].lower())
+        self.assertIn("10 минут", notice["message"])
+
     def test_admin_can_assign_test_plan_and_reset_usage_and_bonuses(self):
         with main.db_connection() as connection:
             connection.execute(
