@@ -316,6 +316,7 @@ def main_menu_keyboard():
          InlineKeyboardButton("🪪 Моя подписка", callback_data="menu:my")],
         [InlineKeyboardButton("📡 Статус сервиса", callback_data="menu:status"),
          InlineKeyboardButton("💬 Поддержка", callback_data="menu:help")],
+        [InlineKeyboardButton("🎁 Розыгрыши", callback_data="give:home")],
         [InlineKeyboardButton("📖 Команды", callback_data="menu:commands"),
          InlineKeyboardButton("ℹ️ О проекте", callback_data="menu:about")],
     ])
@@ -2897,6 +2898,8 @@ def main():
     application.add_handler(CommandHandler("taskapprove", taskapprove_command))
     application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_members))
     application.add_handler(MessageHandler(filters.ChatType.GROUPS & ~filters.COMMAND, moderate_group_message))
+    from giveaways import register as register_giveaways
+    register_giveaways(application, db_connection, os.getenv("FROST_OWNER_ID", "").strip())
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:"))
     application.add_handler(CallbackQueryHandler(admin_invitation_callback, pattern=r"^admin_invite:"))
