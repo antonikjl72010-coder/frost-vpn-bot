@@ -1830,6 +1830,31 @@ def create_api_app():
                                (user["id"], invite["created_by"], now_text))
         return jsonify({"ok": True, "role": "admin"}), 200
 
+    @api.route("/webapp/admin/giveaways/<int:gid>/action", methods=["POST", "OPTIONS"])
+    def webapp_admin_giveaway_action(gid):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        action = (request.get_json(silent=True) or {}).get("action")
+        if action not in ("finish", "cancel"):
+            return jsonify(error="invalid_action"), 400
+        with db_connection() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT status, winners_count FROM giveaways WHERE id=?", (gid,)).fetchone()
+            if not row:
+                return jsonify(error="giveaway_not_found"), 404
+            if row["status"] != "open":
+                return jsonify(error="giveaway_already_closed"), 409
+            if action == "finish":
+                ids = [r["user_id"] for r in c.execute("SELECT user_id FROM giveaway_entries WHERE giveaway_id=?", (gid,))]
+                for uid in secrets.SystemRandom().sample(ids, min(len(ids), row["winners_count"])):
+                    c.execute("UPDATE giveaway_entries SET winner=1 WHERE giveaway_id=? AND user_id=?", (gid, uid))
+            status = "finished" if action == "finish" else "cancelled"
+            c.execute("UPDATE giveaways SET status=?, result_pending=1 WHERE id=?", (status, gid))
+        return jsonify(ok=True, status=status)
+
     @api.route("/webapp/admin/community", methods=["POST", "OPTIONS"])
     def webapp_admin_community():
         if request.method == "OPTIONS":
