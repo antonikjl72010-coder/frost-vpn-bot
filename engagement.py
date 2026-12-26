@@ -156,8 +156,9 @@ def register(api, db_connection, verify_telegram_init_data):
                 eligible = promo_count >= 1
             else:
                 eligible = order_count >= 1
-            task_state.append({**task,"completed":bool(eligible),
-                "claimed":claim_key in claimed,"claimable":bool(eligible and claim_key not in claimed)})
+            already_received = claim_key in claimed or (task["key"] == "daily" and profile["last_daily"] == today)
+            task_state.append({**task,"completed":bool(eligible or already_received),
+                "claimed":bool(already_received),"claimable":bool(eligible and not already_received)})
         history = [
             {"type":"points","title":row["title"],"detail":f'{row["points_delta"]:+d} демо-баллов',
              "created_at":row["created_at"]} for row in ledger
