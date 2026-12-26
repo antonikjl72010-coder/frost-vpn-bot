@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "6.8"
+APP_VERSION = "7.0"
 
 
 @contextmanager
@@ -416,73 +416,61 @@ def init_db():
 
 
 def build_welcome_text(first_name):
-    """Build the full Winter Edition welcome message for /start and Home."""
+    """Build the FrostVPN Bot 7.0 welcome screen."""
     return (
-        "╭━━━━━━━━━━━━━━━━━━━━━━━━━━╮\n"
-        "       ❄️ <b>FROSTVPN 6.3</b>\n"
-        "     <i>WINTER EDITION</i> 🌲\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        f"👋 Привет, <b>{first_name}</b>!\n"
-        "Добро пожаловать в FrostVPN — проект, который развивается вместе "
-        "со своим сообществом. Здесь собраны инструменты для управления "
-        "аккаунтом, знакомства с тарифами и участия в жизни проекта. 💚\n\n"
-        "╭────── 🌨️ <b>ВОЗМОЖНОСТИ</b> ──────╮\n\n"
-        "💎 <b>Тарифы и подписки</b>\n"
-        "Изучи 9 вариантов тарифов и выбери подходящий.\n\n"
-        "🧩 <b>Frost Custom</b>\n"
-        "Собери собственный вариант: настрой срок и объём трафика.\n\n"
-        "👤 <b>Личный кабинет</b>\n"
-        "Проверяй данные профиля, состояние подписки и историю операций.\n\n"
-        "🏆 <b>Уровни и задания</b>\n"
-        "Развивай профиль, выполняй задания и зарабатывай баллы сообщества.\n\n"
-        "🎁 <b>Бонусы и активности</b>\n"
-        "Забирай ежедневный бонус, приглашай друзей и следи за наградами.\n\n"
-        "👥 <b>Frost Community</b>\n"
-        "Знакомься с участниками, участвуй в жизни сообщества и повышай уровень.\n\n"
-        "💬 <b>Центр поддержки</b>\n"
-        "Создавай обращения и получай помощь через Mini App.\n\n"
-        "📰 <b>Новости проекта</b>\n"
-        "Открывай «Что нового», чтобы читать историю обновлений FrostVPN.\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        "🎄 <b>ЧТО ПРИНЁС РЕЛИЗ 6.3?</b>\n"
-        "🟢 Зимнее оформление в зелёной палитре\n"
-        "✨ Праздничные огни и обновлённый интерфейс\n"
-        "⚙️ Улучшения Mini App и панели управления\n"
-        "🏆 Развитие профилей, уровней и заданий\n"
-        "💳 Обновлённый интерфейс заказов и истории\n"
-        "📰 Раздел с заметками о релизах\n\n"
-        "╭────── 🧪 <b>ВАЖНО</b> ──────╮\n"
-        "FrostVPN сейчас работает в демо-режиме. Реальные VPN-подключения "
-        "ещё не настроены, а реальные платежи не принимаются. Заказы, "
-        "оплата и отдельные возможности доступны только для ознакомления.\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        "💚 <b>Спасибо, что ты с FrostVPN!</b>\n"
-        "<i>Stay Frosty. Stay Connected.</i> ❄️\n\n"
-        "👇 <b>Выбирай раздел в меню ниже и знакомься с возможностями проекта.</b>"
+        "╭━━━━━━━━━━━━━━━━━━━━━━━━━━━━╮\\n"
+        "       ❄️ <b>FROSTVPN BOT 7.0</b>\\n"
+        "       <i>WINTER • CONTROL CENTER</i>\\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\\n\\n"
+        f"👋 Привет, <b>{first_name}</b>!\\n"
+        "Добро пожаловать в FrostVPN — единую экосистему Telegram-бота "
+        "и Mini App. Здесь ты можешь изучать возможности проекта, "
+        "управлять демонстрационным профилем и следить за обновлениями. ❄️\\n\\n"
+        "╭────── 🧊 <b>ТВОЙ FROSTVPN</b> ──────╮\\n\\n"
+        "💎 <b>Тарифы и подписки</b>\\n"
+        "Каталог планов и информация о тестовой подписке.\\n\\n"
+        "🧩 <b>Frost Custom</b>\\n"
+        "Настрой демонстрационный тариф под себя.\\n\\n"
+        "👤 <b>Личный кабинет</b>\\n"
+        "Профиль, Frost ID и данные аккаунта.\\n\\n"
+        "🏆 <b>Frost Community</b>\\n"
+        "Уровни, задания, баллы и реферальная программа.\\n\\n"
+        "🎁 <b>Бонусы и розыгрыши</b>\\n"
+        "Следи за активностями и участвуй в жизни сообщества.\\n\\n"
+        "💬 <b>Поддержка</b>\\n"
+        "Создавай обращения через центр поддержки Mini App.\\n\\n"
+        "📰 <b>Новости проекта</b>\\n"
+        "Смотри историю релизов и последние изменения.\\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\\n\\n"
+        "✨ <b>ВЕРСИЯ 7.0</b>\\n"
+        "Обновлённое приветствие и главное меню, более понятная "
+        "навигация и быстрый доступ к ключевым разделам FrostVPN.\\n\\n"
+        "╭────── ⚠️ <b>ВАЖНО</b> ──────╮\\n"
+        "Проект находится в демонстрационной стадии. Реальное "
+        "VPN-подключение и приём платежей пока не настроены. "
+        "Тестовые записи и каталог тарифов не предоставляют VPN-доступ.\\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\\n\\n"
+        "💚 <b>Спасибо, что ты с FrostVPN!</b>\\n"
+        "<i>Your privacy. Your control. Your experience.</i>\\n\\n"
+        "👇 <b>Выбери нужный раздел в меню ниже.</b>"
     )
 
 
 def main_menu_keyboard():
-    """Navigation for the Telegram bot, separate from the Mini App."""
+    """Compact, clearly grouped navigation for FrostVPN Bot 7.0."""
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("❄️ Открыть FrostVPN", web_app=WebAppInfo(url=APP_URL))],
+        [InlineKeyboardButton("❄️ ОТКРЫТЬ FROSTVPN MINI APP", web_app=WebAppInfo(url=APP_URL))],
         [InlineKeyboardButton("💎 Тарифы", callback_data="menu:subscription"),
          InlineKeyboardButton("🧩 Frost Custom", callback_data="menu:custom")],
         [InlineKeyboardButton("👤 Профиль", callback_data="menu:profile"),
          InlineKeyboardButton("🪪 Моя подписка", callback_data="menu:my")],
+        [InlineKeyboardButton("🏆 Frost Community", callback_data="menu:profile"),
+         InlineKeyboardButton("🎁 Розыгрыши", callback_data="give:home")],
         [InlineKeyboardButton("📡 Статус сервиса", callback_data="menu:status"),
          InlineKeyboardButton("💬 Поддержка", callback_data="menu:help")],
-        [InlineKeyboardButton("🎁 Розыгрыши", callback_data="give:home")],
-        [InlineKeyboardButton("🆕 Что нового", callback_data="menu:changelog")],
-        [InlineKeyboardButton("📖 Команды", callback_data="menu:commands"),
-         InlineKeyboardButton("ℹ️ О проекте", callback_data="menu:about")],
-    ])
-
-
-def back_menu_keyboard():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🏠 Главное меню", callback_data="menu:home")],
-        [InlineKeyboardButton("❄️ Открыть FrostVPN", web_app=WebAppInfo(url=APP_URL))],
+        [InlineKeyboardButton("📰 Что нового", callback_data="menu:changelog"),
+         InlineKeyboardButton("📖 Команды", callback_data="menu:commands")],
+        [InlineKeyboardButton("ℹ️ О проекте", callback_data="menu:about")],
     ])
 
 
@@ -562,7 +550,7 @@ async def menu_callback(
     elif section == "about":
         message = (
             "ℹ️ <b>О FROSTVPN</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "FrostVPN V6.1 — проект с Telegram-ботом и Mini App.\n\n"
+            "FrostVPN Bot 7.0 — Telegram-бот и Mini App в единой экосистеме.\n\n"
             "Каталог тарифов, конструктор, профиль и поддержка доступны в интерфейсе.\n\n"
             "🧪 Сейчас проект работает в демонстрационном режиме. "
             "VPN-сервер не подключён, реальные платежи отключены."
