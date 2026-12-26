@@ -757,11 +757,23 @@ def create_api_app():
             })
 
         online = [item for item in results if item["status"] == "online"]
+        configured_count = sum(
+            1 for item in results if item["status"] in ("online", "offline")
+        )
         data = {
             "status": "ok",
             "vpn_tunnel_connected": False,
             "automatic_failover": "not_available",
             "recommended_server": online[0]["id"] if online else None,
+            "summary": {
+                "total": len(results),
+                "configured": configured_count,
+                "online": len(online),
+                "offline": sum(1 for item in results if item["status"] == "offline"),
+                "not_configured": sum(
+                    1 for item in results if item["status"] == "not_configured"
+                ),
+            },
             "servers": results,
             "checked_at": int(time.time()),
         }
