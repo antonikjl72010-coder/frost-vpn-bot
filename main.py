@@ -3156,6 +3156,32 @@ def create_api_app():
             """).fetchall()
         return jsonify({"events": [dict(row) for row in rows]}), 200
 
+    @api.route("/webapp/admin/team/overview", methods=["POST", "OPTIONS"])
+    def webapp_team_overview():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("owner")
+        if error:
+            return error
+        init_moderation_db()
+        with db_connection() as c:
+            members = c.execute("""
+                SELECT a.user_id,a.role,a.created_at,p.first_name,p.last_name,p.username,p.photo_url,
+                  (SELECT COUNT(*) FROM admin_task_completions t WHERE t.user_id=a.user_id AND t.status='approved') AS approved_tasks,
+                  (SELECT COUNT(*) FROM admin_task_completions t WHERE t.user_id=a.user_id AND t.status='pending') AS pending_tasks,
+                  (SELECT COUNT(*) FROM admin_activity_days d WHERE d.user_id=a.user_id AND d.message_count>=3) AS active_days
+                FROM app_admins a LEFT JOIN telegram_profiles p ON p.user_id=a.user_id
+                ORDER BY a.created_at DESC
+            """).fetchall()
+            history = c.execute("""
+                SELECT h.user_id,h.old_role,h.new_role,h.reason,h.created_at,
+                       p.first_name,p.last_name,p.username
+                FROM admin_rank_history h LEFT JOIN telegram_profiles p ON p.user_id=h.user_id
+                ORDER BY h.id DESC LIMIT 50
+            """).fetchall()
+        return jsonify(members=[dict(x) for x in members], history=[dict(x) for x in history],
+                       ranks={k:v["title"] for k,v in ADMIN_RANKS.items()})
+
     @api.route("/webapp/admin/admins", methods=["GET", "POST", "OPTIONS"])
     def webapp_admins():
         if request.method == "OPTIONS":
@@ -3187,6 +3213,8 @@ def create_api_app():
                 )
             notification_sent = False
             if old_role != rank:
+                with db_connection() as c:
+                    c.execute("INSERT INTO admin_rank_history(user_id,old_role,new_role,reason,created_at) VALUES(?,?,?,?,?)", (target_id,old_role,rank,"manual",now))
                 notification_sent = send_role_change_notification(target_id, old_role, rank, actor["id"])
             return jsonify({"ok": True, "user_id": target_id, "role": rank,
                             "notification_sent": notification_sent}), 200
@@ -3215,6 +3243,8 @@ def create_api_app():
             if previous is None:
                 return jsonify({"error": "admin_not_found"}), 404
             connection.execute("DELETE FROM app_admins WHERE user_id = ?", (target_id,))
+        with db_connection() as c:
+            c.execute("INSERT INTO admin_rank_history(user_id,old_role,new_role,reason,created_at) VALUES(?,?,?,?,?)", (target_id,previous["role"] or "admin","user","manual",datetime.now(timezone.utc).isoformat()))
         notification_sent = send_role_change_notification(target_id, previous["role"] or "admin", "user", auth[0]["id"])
         return jsonify({"ok": True, "notification_sent": notification_sent}), 200
 
@@ -3239,6 +3269,8 @@ def create_api_app():
             if old_role == rank:
                 return jsonify({"ok": True, "user_id": target_id, "role": rank, "notification_sent": False, "unchanged": True}), 200
             connection.execute("UPDATE app_admins SET role=? WHERE user_id=?", (rank, target_id))
+        with db_connection() as c:
+            c.execute("INSERT INTO admin_rank_history(user_id,old_role,new_role,reason,created_at) VALUES(?,?,?,?,?)", (target_id,old_role,rank,"manual",datetime.now(timezone.utc).isoformat()))
         notification_sent = send_role_change_notification(target_id, old_role, rank, auth[0]["id"])
         return jsonify({"ok": True, "user_id": target_id, "role": rank,
                         "notification_sent": notification_sent}), 200
