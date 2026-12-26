@@ -90,6 +90,57 @@ def queue_user_notification(connection, user_id, category, title, message, creat
         )
 
 
+def ensure_support_message_schema(connection):
+    """Create a durable conversation timeline and migrate legacy ticket messages."""
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS support_tickets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            reply TEXT,
+            replied_at TEXT,
+            status TEXT NOT NULL DEFAULT 'new'
+        )
+    """)
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(support_tickets)").fetchall()}
+    if "status" not in columns:
+        connection.execute("ALTER TABLE support_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'new'")
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS support_ticket_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ticket_id INTEGER NOT NULL,
+            sender_type TEXT NOT NULL CHECK(sender_type IN ('user','admin')),
+            sender_id INTEGER,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_support_ticket_messages
+        ON support_ticket_messages(ticket_id, id)
+    """)
+    connection.execute("""
+        INSERT INTO support_ticket_messages(ticket_id, sender_type, sender_id, message, created_at)
+        SELECT t.id, 'user', t.user_id, t.message, t.created_at
+        FROM support_tickets t
+        WHERE NOT EXISTS (
+            SELECT 1 FROM support_ticket_messages m
+            WHERE m.ticket_id=t.id AND m.sender_type='user'
+        )
+    """)
+    connection.execute("""
+        INSERT INTO support_ticket_messages(ticket_id, sender_type, sender_id, message, created_at)
+        SELECT t.id, 'admin', NULL, t.reply, COALESCE(t.replied_at, t.created_at)
+        FROM support_tickets t
+        WHERE COALESCE(t.reply, '') <> ''
+          AND NOT EXISTS (
+              SELECT 1 FROM support_ticket_messages m
+              WHERE m.ticket_id=t.id AND m.sender_type='admin'
+          )
+    """)
+
+
 async def send_user_notification(bot, user_id, category, title, message):
     """Store an in-app notification and optionally deliver it through Telegram."""
     now_text = datetime.now(timezone.utc).isoformat()
@@ -1547,8 +1598,19 @@ def create_api_app():
         action = str(body.get("action", "")).strip()
         if action == "list":
             with db_connection() as c:
+                ensure_support_message_schema(c)
                 rows = c.execute("SELECT id, message, created_at, reply, replied_at, status FROM support_tickets WHERE user_id=? ORDER BY id DESC LIMIT 30", (user["id"],)).fetchall()
-            return jsonify(tickets=[dict(x) for x in rows])
+                tickets = []
+                for row in rows:
+                    item = dict(row)
+                    item["messages"] = [
+                        dict(message) for message in c.execute(
+                            "SELECT sender_type, sender_id, message, created_at FROM support_ticket_messages WHERE ticket_id=? ORDER BY id",
+                            (row["id"],),
+                        ).fetchall()
+                    ]
+                    tickets.append(item)
+            return jsonify(tickets=tickets)
         if action == "reply":
             try:
                 ticket = int(body.get("ticket", 0))
@@ -1557,43 +1619,17 @@ def create_api_app():
             answer = str(body.get("message", "")).strip()
             if not 1 <= len(answer) <= 1500:
                 return jsonify(error="message_length"), 400
+            now = datetime.now(timezone.utc).isoformat()
             with db_connection() as c:
-                row = c.execute("SELECT id, status FROM support_tickets WHERE id=? AND user_id=?", (ticket, user["id"])).fetchone()
-                if not row:
-                    return jsonify(error="ticket_not_found"), 404
-                if row["status"] == "closed":
-                    return jsonify(error="ticket_closed"), 409
-                old = c.execute("SELECT message FROM support_tickets WHERE id=?", (ticket,)).fetchone()["message"]
-                updated = old + "\n\n👤 Ответ пользователя:\n" + answer
-                c.execute("UPDATE support_tickets SET message=?, status='in_progress' WHERE id=?", (updated, ticket))
-            destination = os.getenv("FROST_SUPPORT_CHAT_ID") or os.getenv("FROST_OWNER_ID")
-            if destination:
-                try:
-                    payload = {"chat_id": destination, "text": f"❄️ FrostVPN · Ответ пользователя в тикете #{ticket}\n\n👤 ID: {user['id']}\n💬 {answer}"}
-                    req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
-                    with urlopen(req, timeout=12) as response:
-                        if not json.loads(response.read()).get("ok"): raise RuntimeError("delivery")
-                except Exception:
-                    return jsonify(error="delivery_failed"), 502
-            return jsonify(ok=True, ticket=ticket)
-        message = str(body.get("message", "")).strip()
-        if not 5 <= len(message) <= 1500:
-            return jsonify(error="message_length"), 400
-        destination = os.getenv("FROST_SUPPORT_CHAT_ID") or os.getenv("FROST_OWNER_ID")
-        if not destination or not BOT_TOKEN:
-            return jsonify(error="support_not_configured"), 503
-        now = datetime.now(timezone.utc).isoformat()
-        with db_connection() as c:
-            c.execute("CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, reply TEXT, replied_at TEXT)")
-            cols = {r["name"] for r in c.execute("PRAGMA table_info(support_tickets)")}
-            if "status" not in cols:
-                c.execute("ALTER TABLE support_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'new'")
-            if 'status' not in cols:
-                c.execute("ALTER TABLE support_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'new'")
+            ensure_support_message_schema(c)
             recent = c.execute("SELECT COUNT(*) FROM support_tickets WHERE user_id=? AND created_at>?", (user["id"], (datetime.now(timezone.utc)-timedelta(minutes=10)).isoformat())).fetchone()[0]
             if recent >= 3:
                 return jsonify(error="rate_limited"), 429
             ticket = c.execute("INSERT INTO support_tickets(user_id,message,created_at) VALUES(?,?,?)", (user["id"], message, now)).lastrowid
+            c.execute(
+                "INSERT INTO support_ticket_messages(ticket_id,sender_type,sender_id,message,created_at) VALUES(?,'user',?,?,?)",
+                (ticket, user["id"], message, now),
+            )
         try:
             payload = {"chat_id": destination, "text": f"❄️ FROSTVPN  /  ЦЕНТР ПОДДЕРЖКИ\n╭━━━━━━━━━━━━━━━━━━╮\n   🆕  НОВАЯ ЗАЯВКА  #{ticket}\n╰━━━━━━━━━━━━━━━━━━╯\n\n👤  Пользователь: {user['id']}\n\n💬  Сообщение:\n{message}\n\n🟠  Статус: ожидает администратора\n🔔  Требуется ответ команды"}
             req = URLRequest("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"}, method="POST")
@@ -1666,13 +1702,21 @@ def create_api_app():
             return error
         body = request.get_json(silent=True) or {}
         with db_connection() as c:
-            c.execute("CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, reply TEXT, replied_at TEXT)")
-            cols = {x['name'] for x in c.execute('PRAGMA table_info(support_tickets)').fetchall()}
-
+            ensure_support_message_schema(c)
             if not body.get("ticket"):
                 c.execute("CREATE TABLE IF NOT EXISTS support_ticket_claims (ticket_id INTEGER PRIMARY KEY, admin_id INTEGER NOT NULL, admin_name TEXT NOT NULL, claimed_at TEXT NOT NULL)")
                 rows = c.execute("SELECT t.*, a.admin_id, a.admin_name FROM support_tickets t LEFT JOIN support_ticket_claims a ON a.ticket_id=t.id ORDER BY t.id DESC LIMIT 100").fetchall()
-                return jsonify(tickets=[dict(r) for r in rows])
+                tickets = []
+                for ticket_row in rows:
+                    item = dict(ticket_row)
+                    item["messages"] = [
+                        dict(message) for message in c.execute(
+                            "SELECT sender_type, sender_id, message, created_at FROM support_ticket_messages WHERE ticket_id=? ORDER BY id",
+                            (ticket_row["id"],),
+                        ).fetchall()
+                    ]
+                    tickets.append(item)
+                return jsonify(tickets=tickets)
             try:
                 ticket = int(body["ticket"])
             except (ValueError, TypeError):
@@ -1701,8 +1745,14 @@ def create_api_app():
                     raise RuntimeError("delivery")
         except Exception:
             return jsonify(error="delivery_failed"), 502
+        now = datetime.now(timezone.utc).isoformat()
         with db_connection() as c:
-            c.execute("UPDATE support_tickets SET reply=?, replied_at=?, status='waiting_user' WHERE id=?", (answer, datetime.now(timezone.utc).isoformat(), ticket))
+            ensure_support_message_schema(c)
+            c.execute(
+                "INSERT INTO support_ticket_messages(ticket_id,sender_type,sender_id,message,created_at) VALUES(?,'admin',?,?,?)",
+                (ticket, auth["id"] if isinstance(auth, dict) and auth.get("id") else None, answer, now),
+            )
+            c.execute("UPDATE support_tickets SET reply=?, replied_at=?, status='waiting_user' WHERE id=?", (answer, now, ticket))
         return jsonify(ok=True, status="waiting_user")
 
     @api.route("/webapp/admin/news", methods=["POST", "OPTIONS"])
