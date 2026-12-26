@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "9.3"
+APP_VERSION = "9.4"
 
 
 @contextmanager
@@ -3288,8 +3288,28 @@ def create_api_app():
                 FROM admin_rank_history h LEFT JOIN telegram_profiles p ON p.user_id=h.user_id
                 ORDER BY h.id DESC LIMIT 50
             """).fetchall()
+            now = datetime.now(timezone.utc)
+            since_7 = (now - timedelta(days=7)).isoformat()
+            since_30 = (now - timedelta(days=30)).isoformat()
+            event_rows = c.execute("""
+                SELECT action, COUNT(*) AS count,
+                       SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS count_7
+                FROM admin_audit WHERE created_at >= ?
+                GROUP BY action ORDER BY count DESC, action ASC
+            """, (since_7, since_30)).fetchall()
+            by_action = [dict(row) for row in event_rows]
+        analytics = {
+            "period_days": 30,
+            "events_7d": sum(row["count_7"] for row in by_action),
+            "events_30d": sum(row["count"] for row in by_action),
+            "by_action": by_action,
+            "by_role": {
+                key: sum(1 for member in members if member["role"] == key)
+                for key in ADMIN_RANKS if key not in ("user", "owner")
+            },
+        }
         return jsonify(members=[dict(x) for x in members], history=[dict(x) for x in history],
-                       ranks={k:v["title"] for k,v in ADMIN_RANKS.items()})
+                       analytics=analytics, ranks={k:v["title"] for k,v in ADMIN_RANKS.items()})
 
     @api.route("/webapp/admin/admins", methods=["GET", "POST", "OPTIONS"])
     def webapp_admins():
