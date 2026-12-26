@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "6.4"
+APP_VERSION = "6.5"
 
 
 @contextmanager
@@ -1093,6 +1093,11 @@ def create_api_app():
                     "UPDATE users SET active=1, plan=?, started_at=?, expires_at=?, quota_gb=?, used_bytes=0, bonus_gb=0, bonus_month=? WHERE user_id=?",
                     (code, now.isoformat(), expiry, quota, now.strftime("%Y-%m"), user_id),
                 )
+                details = {
+                    "before": old_state,
+                    "after": {"active": True, "plan": code, "expires_at": expiry, "quota_gb": quota},
+                    "days_added": days,
+                }
             elif action == "extend_days":
                 try:
                     days = int(body.get("days", 0))
@@ -3417,6 +3422,16 @@ async def notification_delivery_monitor(application):
                 ).fetchall()
             for row in rows:
                 with db_connection() as connection:
+                    preference = connection.execute(
+                        "SELECT telegram_enabled FROM notification_preferences WHERE user_id = ?",
+                        (row["user_id"],),
+                    ).fetchone()
+                    if not preference or not preference["telegram_enabled"]:
+                        connection.execute(
+                            "UPDATE notification_delivery_queue SET sent_at = ?, last_error = ? WHERE id = ?",
+                            (datetime.now(timezone.utc).isoformat(), "Skipped: Telegram notifications disabled", row["id"]),
+                        )
+                        continue
                     connection.execute(
                         "UPDATE notification_delivery_queue SET attempts = attempts + 1 WHERE id = ? AND sent_at IS NULL",
                         (row["id"],),
