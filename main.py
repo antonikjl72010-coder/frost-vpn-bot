@@ -38,7 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "frostvpn.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 APP_URL = "https://antonikjl72010-coder.github.io/FrostVPN/"
-APP_VERSION = "9.1"
+APP_VERSION = "9.2"
 
 
 @contextmanager
@@ -588,10 +588,10 @@ def init_db():
 
 
 def build_welcome_text(first_name):
-    """Build the FrostVPN Bot 9.1 welcome screen."""
+    """Build the FrostVPN Bot 9.2 welcome screen."""
     return (
         "╭━━━━━━━━━━━━━━━━━━━━━━━━━━━━╮\n"
-        "       ❄️ <b>FROSTVPN BOT 9.1</b>\n"
+        "       ❄️ <b>FROSTVPN BOT 9.2</b>\n"
         "       <i>WINTER • CONTROL CENTER</i>\n"
         "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
         f"👋 Привет, <b>{first_name}</b>!\n"
@@ -614,7 +614,7 @@ def build_welcome_text(first_name):
         "📰 <b>Новости проекта</b>\n"
         "Смотри историю релизов и последние изменения.\n"
         "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        "✨ <b>ВЕРСИЯ 9.1</b>\n"
+        "✨ <b>ВЕРСИЯ 9.2</b>\n"
         "Обновлённое приветствие и главное меню, более понятная "
         "навигация и быстрый доступ к ключевым разделам FrostVPN.\n\n"
         "╭────── ⚠️ <b>ВАЖНО</b> ──────╮\n"
@@ -629,7 +629,7 @@ def build_welcome_text(first_name):
 
 
 def main_menu_keyboard():
-    """Compact, clearly grouped navigation for FrostVPN Bot 9.1."""
+    """Compact, clearly grouped navigation for FrostVPN Bot 9.2."""
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("❄️ ОТКРЫТЬ FROSTVPN MINI APP", web_app=WebAppInfo(url=APP_URL))],
         [InlineKeyboardButton("💎 Тарифы", callback_data="menu:subscription"),
@@ -743,7 +743,7 @@ async def menu_callback(
     elif section == "about":
         message = (
             "ℹ️ <b>О FROSTVPN</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "FrostVPN Bot 9.1 — Telegram-бот и Mini App в единой экосистеме.\n\n"
+            "FrostVPN Bot 9.2 — Telegram-бот и Mini App в единой экосистеме.\n\n"
             "Каталог тарифов, конструктор, профиль и поддержка доступны в интерфейсе.\n\n"
             "🧪 Сейчас проект работает в демонстрационном режиме. "
             "VPN-сервер не подключён, реальные платежи отключены."
