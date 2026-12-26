@@ -2630,13 +2630,18 @@ def create_api_app():
         prize, count, hours = body.get("prize"), body.get("winners_count"), body.get("hours")
         if prize not in PRIZES or type(count) is not int or count not in (1, 2, 3, 5, 10) or type(hours) is not int or hours not in DURATIONS.values():
             return jsonify(error="invalid_giveaway"), 400
+        theme = body.get("theme", "frost")
+        custom_text = body.get("custom_text", "")
+        from giveaways import THEMES
+        if not isinstance(theme, str) or theme not in THEMES or not isinstance(custom_text, str) or len(custom_text) > 800:
+            return jsonify(error="invalid_announcement"), 400
         dest = os.getenv("FROST_GIVEAWAY_CHANNEL_ID", "").strip()
         if not dest:
             return jsonify(error="giveaway_channel_not_configured"), 503
         now = datetime.now(timezone.utc)
         with db_connection() as c:
-            cur = c.execute("INSERT INTO giveaways(creator,prize,winners_count,created_at,ends_at,channel_id,status,announce_pending) VALUES(?,?,?,?,?,?,'open',1)",
-                            (int(auth[0]["id"]), prize, count, now.isoformat(), (now+timedelta(hours=hours)).isoformat(), dest))
+            cur = c.execute("INSERT INTO giveaways(creator,prize,winners_count,created_at,ends_at,channel_id,status,announce_pending,theme,custom_text) VALUES(?,?,?,?,?,?,'open',1,?,?)",
+                            (int(auth[0]["id"]), prize, count, now.isoformat(), (now+timedelta(hours=hours)).isoformat(), dest, theme, custom_text.strip()))
             gid = cur.lastrowid
         return jsonify(ok=True, id=gid, publication="queued")
 
@@ -2683,7 +2688,7 @@ def create_api_app():
                 "finished_draws": count("SELECT COUNT(*) FROM giveaways WHERE status='finished'"),
                 "cancelled_draws": count("SELECT COUNT(*) FROM giveaways WHERE status='cancelled'"),
             }
-            rows = c.execute("SELECT id,prize,winners_count,status,created_at,ends_at FROM giveaways ORDER BY id DESC LIMIT 20").fetchall()
+            rows = c.execute("SELECT g.id,g.prize,g.winners_count,g.status,g.created_at,g.ends_at,g.theme,g.custom_text,g.announce_pending,g.result_pending,(SELECT COUNT(*) FROM giveaway_entries e WHERE e.giveaway_id=g.id) AS participants,(SELECT COUNT(*) FROM giveaway_entries e WHERE e.giveaway_id=g.id AND e.winner=1) AS winners FROM giveaways g ORDER BY g.id DESC LIMIT 100").fetchall()
         return jsonify({"stats": stats, "giveaways": [dict(r) for r in rows]})
 
     @api.route("/webapp/admin/diagnostics", methods=["POST", "OPTIONS"])
