@@ -1830,6 +1830,26 @@ def create_api_app():
                                (user["id"], invite["created_by"], now_text))
         return jsonify({"ok": True, "role": "admin"}), 200
 
+    @api.route("/webapp/admin/community", methods=["POST", "OPTIONS"])
+    def webapp_admin_community():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("admin")
+        if error:
+            return error
+        with db_connection() as c:
+            def count(sql):
+                return c.execute(sql).fetchone()[0]
+            stats = {
+                "members": count("SELECT COUNT(*) FROM community_users"),
+                "referrals": count("SELECT COUNT(*) FROM community_users WHERE referrer IS NOT NULL"),
+                "points": count("SELECT COALESCE(SUM(points),0) FROM community_users"),
+                "open_draws": count("SELECT COUNT(*) FROM giveaways WHERE status='open'"),
+                "finished_draws": count("SELECT COUNT(*) FROM giveaways WHERE status='finished'"),
+            }
+            rows = c.execute("SELECT id,prize,winners_count,status,created_at,ends_at FROM giveaways ORDER BY id DESC LIMIT 20").fetchall()
+        return jsonify({"stats": stats, "giveaways": [dict(r) for r in rows]})
+
     @api.route("/webapp/admin/summary", methods=["POST", "OPTIONS"])
     def webapp_admin_summary():
         if request.method == "OPTIONS":
