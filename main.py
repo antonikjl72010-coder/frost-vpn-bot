@@ -2670,6 +2670,11 @@ def create_api_app():
             connection.execute("""
                 INSERT INTO app_admins (user_id, added_by, created_at) VALUES (?, ?, ?)
             """, (user["id"], invite["created_by"], now_text))
+            write_admin_audit(
+                connection, "admin_invitation_accepted", user["id"],
+                invite["created_by"], "owner",
+                {"invitation_id": invite["id"]}, now_text,
+            )
         send_role_change_notification(user["id"], "user", "admin", invite["created_by"])
         return jsonify({"ok": True, "role": "admin"}), 200
 
@@ -2709,6 +2714,11 @@ def create_api_app():
                 return jsonify({"error": "invitation_not_active"}), 409
             connection.execute("INSERT OR IGNORE INTO app_admins (user_id, added_by, created_at) VALUES (?, ?, ?)",
                                (user["id"], invite["created_by"], now_text))
+            write_admin_audit(
+                connection, "admin_invitation_accepted", user["id"],
+                invite["created_by"], "owner",
+                {"invitation_id": invite["id"]}, now_text,
+            )
         send_role_change_notification(user["id"], "user", "admin", invite["created_by"])
         return jsonify({"ok": True, "role": "admin"}), 200
 
