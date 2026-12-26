@@ -2,9 +2,9 @@
 
 CHANGELOG = (
     {
-        "version": "6.8",
+        "version": "6.9",
         "date": "2026-12-26",
-        "title": "FrostVPN 6.8 — Secure News Publishing API",
+        "title": "FrostVPN 6.9 — Public News Channel",
         "items": (
             "Добавлена отдельная API-точка для публикации новостей администрации из внешней авторизованной интеграции.",
             "Доступ к публикации защищён отдельным Bearer-токеном FROST_CHATGPT_PUBLISH_TOKEN с безопасным сравнением.",
