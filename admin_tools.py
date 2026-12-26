@@ -148,7 +148,7 @@ def register(app, db, owner_id):
         try:
             sent=await context.bot.send_message(
                 chat_id=chat_id,
-                text="📢 FrostVPN · Новости администрации\\n\\n"+msg,
+                text="📢 FrostVPN · Новости администрации\n\n"+msg,
                 disable_web_page_preview=True,
             )
         except Exception as error:
@@ -163,4 +163,5 @@ def register(app, db, owner_id):
         await update.effective_message.reply_text("🛡 Инструменты администратора\n/adminstats — статистика\n/finduser ID или @username — поиск\n/broadcast текст — рассылка с подтверждением\n/news текст — публикация новости в канал с подтверждением\n/adminlog — история этих действий")
     for cmd,fn in (("admin",helpadmin),("adminstats",stats),("finduser",search),("broadcast",broadcast),("news",news),("adminlog",history)):
         app.add_handler(CommandHandler(cmd,fn,filters=filters.ChatType.PRIVATE))
-    app.add_handler(CallbackQueryHandler(confirm,pattern=r"^admcast:(yes|no):[0-9a-f]+$"))\n    app.add_handler(CallbackQueryHandler(confirm_news,pattern=r"^admnews:(yes|no):[0-9a-f]+$"))
+    app.add_handler(CallbackQueryHandler(confirm,pattern=r"^admcast:(yes|no):[0-9a-f]+$"))
+    app.add_handler(CallbackQueryHandler(confirm_news,pattern=r"^admnews:(yes|no):[0-9a-f]+$"))
