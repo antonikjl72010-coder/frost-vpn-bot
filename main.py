@@ -2368,7 +2368,19 @@ def create_api_app():
         user, role = miniapp_actor()
         if user is None:
             return jsonify({"error": "invalid_or_expired_init_data"}), 401
-        return jsonify({"user_id": user["id"], "role": role}), 200
+        levels = {key: value["level"] for key, value in ADMIN_RANKS.items()}
+        minimums = {
+            "support.read": "trainee", "support.reply": "moderator",
+            "overview": "admin", "users": "admin", "subscriptions": "admin",
+            "payments": "admin", "promos": "admin", "community": "admin",
+            "giveaways": "admin", "diagnostics": "admin", "audit": "admin",
+            "plans.read": "admin", "plans.write": "deputy_owner",
+            "news": "deputy_owner", "team": "owner", "ranks": "owner",
+            "invitations": "owner", "team.tasks": "owner", "team.reminder": "owner"
+        }
+        permissions = [name for name, minimum in minimums.items()
+                       if levels.get(role, 0) >= levels[minimum]]
+        return jsonify({"user_id": user["id"], "role": role, "permissions": permissions}), 200
 
 
 
