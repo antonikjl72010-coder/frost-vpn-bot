@@ -10,6 +10,25 @@ LEVELS = [
     {"name": "Легенда Frost", "min": 300},
 ]
 
+def calculate_streak(claim_dates, today):
+    """Count consecutive UTC daily claims, allowing today's claim to be pending."""
+    from datetime import date, timedelta
+    days = set()
+    for value in claim_dates:
+        try:
+            days.add(date.fromisoformat(str(value)))
+        except (TypeError, ValueError):
+            continue
+    cursor = date.fromisoformat(today)
+    if cursor not in days:
+        cursor -= timedelta(days=1)
+    streak = 0
+    while cursor in days:
+        streak += 1
+        cursor -= timedelta(days=1)
+    return streak
+
+
 def register(api, db_connection, verify_telegram_init_data):
     with db_connection() as connection:
         connection.executescript("""
@@ -40,6 +59,7 @@ def register(api, db_connection, verify_telegram_init_data):
         {"key":"invite_five","title":"Своя команда","description":"Пригласи пять друзей","reward":50},
         {"key":"promo","title":"Охотник за бонусами","description":"Активируй хотя бы один промокод","reward":15},
         {"key":"demo_order","title":"Знакомство с тарифами","description":"Создай первый демонстрационный заказ","reward":10},
+        {"key":"streak_seven","title":"Неделя во льду","description":"Собери серию ежедневных бонусов 7 дней подряд","reward":40},
     ]
 
     @api.route("/webapp/community", methods=["POST", "OPTIONS"])
@@ -86,12 +106,19 @@ def register(api, db_connection, verify_telegram_init_data):
                 order_count = connection.execute(
                     "SELECT COUNT(*) FROM test_payments WHERE user_id=?", (user_id,)
                 ).fetchone()[0]
+                claim_dates = [row["day"] for row in connection.execute(
+                    """SELECT substr(task_key, 7) AS day FROM community_task_claims
+                       WHERE user_id=? AND task_key LIKE 'daily:%' ORDER BY day DESC""",
+                    (user_id,),
+                ).fetchall()]
+                streak_days = calculate_streak(claim_dates, today)
                 eligible = {
                     "daily": profile["last_daily"] != today,
                     "invite_one": referrals >= 1,
                     "invite_five": referrals >= 5,
                     "promo": promo_count >= 1,
                     "demo_order": order_count >= 1,
+                    "streak_seven": streak_days >= 7,
                 }[task_key]
                 if not eligible:
                     return jsonify({"error":"task_not_completed"}), 409
@@ -124,6 +151,12 @@ def register(api, db_connection, verify_telegram_init_data):
             order_count = connection.execute(
                 "SELECT COUNT(*) FROM test_payments WHERE user_id=?", (user_id,)
             ).fetchone()[0]
+            claim_dates = [row["day"] for row in connection.execute(
+                """SELECT substr(task_key, 7) AS day FROM community_task_claims
+                   WHERE user_id=? AND task_key LIKE 'daily:%' ORDER BY day DESC""",
+                (user_id,),
+            ).fetchall()]
+            streak_days = calculate_streak(claim_dates, today)
             claimed_rows = connection.execute(
                 "SELECT task_key FROM community_task_claims WHERE user_id=?", (user_id,)
             ).fetchall()
@@ -160,6 +193,10 @@ def register(api, db_connection, verify_telegram_init_data):
              "description":"Активируй демонстрационный промокод","unlocked":promo_count >= 1},
             {"key":"frost_legend","icon":"🏆","title":"Легенда Frost",
              "description":"Достигни 300 демо-баллов","unlocked":points >= 300},
+            {"key":"streak_seven","icon":"🔥","title":"Семь дней подряд",
+             "description":"Получи ежедневный бонус 7 дней подряд","unlocked":streak_days >= 7},
+            {"key":"team_ten","icon":"🚀","title":"Капитан сообщества",
+             "description":"Пригласи 10 участников","unlocked":referrals >= 10},
         ]
         task_state = []
         for task in tasks:
@@ -172,6 +209,8 @@ def register(api, db_connection, verify_telegram_init_data):
                 eligible = referrals >= 5
             elif task["key"] == "promo":
                 eligible = promo_count >= 1
+            elif task["key"] == "streak_seven":
+                eligible = streak_days >= 7
             else:
                 eligible = order_count >= 1
             already_received = claim_key in claimed or (task["key"] == "daily" and profile["last_daily"] == today)
@@ -188,5 +227,6 @@ def register(api, db_connection, verify_telegram_init_data):
         return jsonify({"points":points,"referrals":int(referrals),"level":current_level["name"],
             "level_min":current_level["min"],"next_level":next_level,"progress":progress,
             "tasks":task_state,"achievements":achievements,
+            "streak_days":streak_days,
             "achievement_count":sum(1 for item in achievements if item["unlocked"]),
             "history":history[:40],"demo_only":True}), 200
