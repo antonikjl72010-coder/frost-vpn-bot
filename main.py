@@ -533,32 +533,18 @@ async def subscribe(
 
 
 
-async def my_subscription(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
-    """Show the user's test subscription status."""
+async def my_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Show test record status without exposing tokens."""
     if update.message is None or update.effective_user is None:
         return
-
     with db_connection() as connection:
-        row = connection.execute(
-            "SELECT token, active FROM users WHERE user_id = ?",
-            (update.effective_user.id,),
-        ).fetchone()
-
-    if row is None:
-        message = "У тебя пока нет тестовой подписки."
-    elif not row["active"]:
-        message = "Тестовая подписка отключена."
-    else:
-        message = (
-            "❄️ Твой тестовый код:\n"
-            f"{row['token']}\n\n"
-            "⚠️ Это не VPN-ссылка."
-        )
-
-    await update.message.reply_text(message)
+        row = connection.execute("SELECT active FROM users WHERE user_id = ?", (update.effective_user.id,)).fetchone()
+    status_text = "Тестовая запись активна." if row and row["active"] else "Активной тестовой записи нет."
+    await update.message.reply_text(
+        "🪪 <b>МОЯ ПОДПИСКА</b>\n\n" + status_text +
+        "\n\n🧪 VPN-сервер не подключён. Тестовая запись не даёт VPN-доступа.",
+        parse_mode=ParseMode.HTML, reply_markup=main_menu_keyboard(),
+    )
 
 
 async def cancel_subscription(
@@ -582,29 +568,24 @@ async def cancel_subscription(
         "Подписка отключена",
         "Тестовая запись FrostVPN отключена."
     )
-    await update.message.reply_text("Тестовая подписка отключена.")
+    await update.message.reply_text("🧪 Тестовая запись отключена. VPN-доступ не предоставляется.", reply_markup=main_menu_keyboard())
 
 
-async def help_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
-    """List current public bot commands."""
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Show help for the Telegram bot."""
     if update.message is None:
         return
     await update.message.reply_text(
-        "❄️ FROSTVPN — команды\n\n"
-        "/start — главное меню и вход в приложение\n"
-        "/subscribe — информация о тарифах\n"
-        "/status — состояние сервисов\n"
-        "/my_subscription — статус старой тестовой записи\n"
-        "/cancel_subscription — отключить тестовую запись\n"
-        "/help — список команд\n\n"
-        "Актуальные разделы, тарифы и центр поддержки находятся в Mini App.\n"
-        "Реальные платежи и VPN-подключение пока недоступны."
+        "💬 <b>ЦЕНТР ПОМОЩИ FROSTVPN</b>\n\n"
+        "Для обращения в поддержку открой Mini App и раздел «Центр поддержки».\n\n"
+        "📖 <b>Команды</b>\n"
+        "/start — главное меню\n/subscribe — тарифы\n/status — состояние сервиса\n"
+        "/my_subscription — тестовая запись\n/cancel_subscription — отключить тестовую запись\n"
+        "/help — помощь\n\n"
+        "Не отправляй пароли, коды входа и банковские реквизиты.\n"
+        "<i>Реальные платежи и VPN-подключение пока недоступны.</i>",
+        parse_mode=ParseMode.HTML, reply_markup=main_menu_keyboard(),
     )
-
-
 
 
 async def admin_invitation_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
