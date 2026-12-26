@@ -256,6 +256,10 @@ def init_db():
             )
         """)
         connection.execute("CREATE INDEX IF NOT EXISTS idx_test_payments_created ON test_payments(created_at DESC)")
+        payment_columns = {row["name"] for row in connection.execute("PRAGMA table_info(test_payments)").fetchall()}
+        if "payment_method" not in payment_columns:
+            connection.execute("ALTER TABLE test_payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'demo')
+
         connection.execute("""
             CREATE TABLE IF NOT EXISTS promo_codes (
                 code TEXT PRIMARY KEY,
@@ -1961,8 +1965,30 @@ def create_api_app():
         action = str(body.get("action", "list")).strip().lower()
         now = datetime.now(timezone.utc).isoformat()
         with db_connection() as connection:
+            if action == "cancel":
+                try:
+                    payment_id = int(body.get("payment_id", 0))
+                except (TypeError, ValueError):
+                    return jsonify({"error": "invalid_payment_id"}), 400
+                payment = connection.execute(
+                    "SELECT id,status FROM test_payments WHERE id=? AND user_id=?",
+                    (payment_id, user["id"]),
+                ).fetchone()
+                if payment is None:
+                    return jsonify({"error": "payment_not_found"}), 404
+                if payment["status"] != "pending":
+                    return jsonify({"error": "payment_not_cancellable", "status": payment["status"]}), 409
+                connection.execute(
+                    "UPDATE test_payments SET status='cancelled',updated_at=? WHERE id=? AND user_id=? AND status='pending'",
+                    (now, payment_id, user["id"]),
+                )
+                return jsonify({"ok": True, "payment_id": payment_id, "status": "cancelled", "mode": "test_only"}), 200
+
             if action == "create":
                 plan_code = str(body.get("plan_code", "")).strip().lower()
+                payment_method = str(body.get("payment_method", "demo")).strip().lower()
+                if payment_method not in {"sbp", "card"}:
+                    return jsonify({"error": "invalid_payment_method"}), 400
                 if not plan_code:
                     return jsonify({"error": "plan_required"}), 400
                 account = connection.execute(
@@ -1979,16 +2005,17 @@ def create_api_app():
                 payment_ref = "TEST-" + secrets.token_hex(5).upper()
                 cursor = connection.execute("""
                     INSERT INTO test_payments
-                        (payment_ref,user_id,plan_code,plan_title,amount_rub,status,mode,created_at,updated_at)
-                    VALUES (?,?,?,?,?,'pending','test_only',?,?)
+                        (payment_ref,user_id,plan_code,plan_title,amount_rub,status,mode,created_at,updated_at,payment_method)
+                    VALUES (?,?,?,?,?,'pending','test_only',?,?,?)
                 """, (payment_ref,user["id"],plan["code"],plan["title"],
-                      int(plan["price_rub"]),now,now))
+                      int(plan["price_rub"]),now,now,payment_method))
                 return jsonify({
                     "ok": True,
                     "payment_id": cursor.lastrowid,
                     "payment_ref": payment_ref,
                     "plan_title": plan["title"],
                     "amount_rub": int(plan["price_rub"]),
+                    "payment_method": payment_method,
                     "status": "pending",
                     "mode": "test_only",
                     "payment_message": "test_record_only_no_charge",
@@ -1996,7 +2023,7 @@ def create_api_app():
 
             rows = connection.execute("""
                 SELECT id,payment_ref,plan_code,plan_title,amount_rub,status,
-                       mode,created_at,updated_at
+                       mode,payment_method,created_at,updated_at
                 FROM test_payments
                 WHERE user_id=?
                 ORDER BY id DESC LIMIT 100
@@ -2056,7 +2083,7 @@ def create_api_app():
         with db_connection() as connection:
             rows = connection.execute("""
                 SELECT p.id,p.payment_ref,p.user_id,p.plan_code,p.plan_title,p.amount_rub,
-                       p.status,p.mode,p.created_at,p.updated_at,
+                       p.status,p.mode,p.payment_method,p.created_at,p.updated_at,
                        t.username,t.first_name,t.last_name
                 FROM test_payments p
                 LEFT JOIN telegram_profiles t ON t.user_id=p.user_id
@@ -2093,8 +2120,12 @@ def create_api_app():
             ).fetchone()
             if payment is None:
                 return jsonify({"error": "payment_not_found"}), 404
+            if payment["status"] != "pending":
+                if payment["status"] == status:
+                    return jsonify({"ok": True, "payment_id": payment_id, "status": status, "mode": "test_only", "unchanged": True}), 200
+                return jsonify({"error": "payment_status_is_final", "current_status": payment["status"]}), 409
             connection.execute(
-                "UPDATE test_payments SET status=?,updated_at=? WHERE id=?",
+                "UPDATE test_payments SET status=?,updated_at=? WHERE id=? AND status='pending'",
                 (status, now, payment_id),
             )
             actor, role = auth
