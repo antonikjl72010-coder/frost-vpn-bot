@@ -1198,15 +1198,16 @@ def create_api_app():
         now = datetime.now(timezone.utc).isoformat()
         with db_connection() as connection:
             connection.execute("""
-                INSERT INTO telegram_profiles (user_id, username, first_name, last_name, updated_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO telegram_profiles (user_id, username, first_name, last_name, photo_url, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     username=excluded.username,
                     first_name=excluded.first_name,
                     last_name=excluded.last_name,
+                    photo_url=COALESCE(excluded.photo_url, telegram_profiles.photo_url),
                     updated_at=excluded.updated_at
             """, (user_id, telegram_user.get("username"), telegram_user.get("first_name"),
-                  telegram_user.get("last_name"), now))
+                  telegram_user.get("last_name"), telegram_user.get("photo_url"), now))
             if request.method == "POST":
                 display_name = body.get("displayName", "")
                 if not isinstance(display_name, str):
