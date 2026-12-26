@@ -329,6 +329,38 @@ def init_db():
             """
         )
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS server_nodes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL UNIQUE,
+                country_code TEXT NOT NULL,
+                country_name TEXT NOT NULL,
+                city TEXT NOT NULL DEFAULT '',
+                flag TEXT NOT NULL DEFAULT '🌍',
+                region TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'not_configured'
+                    CHECK(status IN ('not_configured','online','offline','maintenance')),
+                enabled INTEGER NOT NULL DEFAULT 0,
+                priority INTEGER NOT NULL DEFAULT 100,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_server_nodes_public ON server_nodes(enabled, priority, id)")
+        server_seed = [
+            ("de-1", "DE", "Германия", "", "🇩🇪", "Европа", 10),
+            ("nl-1", "NL", "Нидерланды", "", "🇳🇱", "Европа", 20),
+            ("fi-1", "FI", "Финляндия", "", "🇫🇮", "Северная Европа", 30),
+            ("us-1", "US", "США", "", "🇺🇸", "Северная Америка", 40),
+            ("pl-1", "PL", "Польша", "", "🇵🇱", "Центральная Европа", 50),
+        ]
+        seed_now = datetime.now(timezone.utc).isoformat()
+        connection.executemany("""
+            INSERT OR IGNORE INTO server_nodes
+                (code, country_code, country_name, city, flag, region, status, enabled, priority, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'not_configured', 0, ?, ?, ?)
+        """, [(*row, seed_now, seed_now) for row in server_seed])
+
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS frost_accounts (
                 user_id INTEGER PRIMARY KEY,
                 frost_id TEXT NOT NULL UNIQUE,
@@ -1077,102 +1109,46 @@ def create_api_app():
     """Create the HTTP API used by the FrostVPN Mini App."""
     api = Flask(__name__)
 
-    # Server availability monitor. Only administrator-configured HTTPS health
-    # URLs are checked; this does not create VPN tunnels or bypass network rules.
-    server_regions = [
-        {"id": "nl", "name": "Нидерланды", "flag": "🇳🇱", "region": "Европа", "kind": "primary"},
-        {"id": "de", "name": "Германия", "flag": "🇩🇪", "region": "Европа", "kind": "primary"},
-        {"id": "fi", "name": "Финляндия", "flag": "🇫🇮", "region": "Северная Европа", "kind": "primary"},
-        {"id": "us", "name": "США", "flag": "🇺🇸", "region": "Северная Америка", "kind": "primary"},
-        {"id": "pl", "name": "Польша", "flag": "🇵🇱", "region": "Центральная Европа", "kind": "backup"},
-        {"id": "se", "name": "Швеция", "flag": "🇸🇪", "region": "Северная Европа", "kind": "backup"},
-        {"id": "fr", "name": "Франция", "flag": "🇫🇷", "region": "Западная Европа", "kind": "backup"},
-        {"id": "ch", "name": "Швейцария", "flag": "🇨🇭", "region": "Центральная Европа", "kind": "backup"},
-        {"id": "gb", "name": "Великобритания", "flag": "🇬🇧", "region": "Западная Европа", "kind": "backup"},
-        {"id": "ca", "name": "Канада", "flag": "🇨🇦", "region": "Северная Америка", "kind": "backup"},
-        {"id": "jp", "name": "Япония", "flag": "🇯🇵", "region": "Восточная Азия", "kind": "backup"},
-        {"id": "sg", "name": "Сингапур", "flag": "🇸🇬", "region": "Юго-Восточная Азия", "kind": "backup"},
-    ]
-    server_status_cache = {"checked_at": 0, "data": None}
-
-    def get_server_statuses():
-        now = time.monotonic()
-        cached = server_status_cache["data"]
-        if cached is not None and now - server_status_cache["checked_at"] < 20:
-            return cached
-
-        try:
-            configured = json.loads(os.getenv("FROSTVPN_NODES_JSON", "{}"))
-            if not isinstance(configured, dict):
-                configured = {}
-        except (TypeError, ValueError):
-            api.logger.warning("FROSTVPN_NODES_JSON is not valid JSON")
-            configured = {}
-
-        results = []
-        for region in server_regions:
-            node = configured.get(region["id"])
-            health_url = node.get("health_url") if isinstance(node, dict) else None
-            status = "not_configured"
-            latency_ms = None
-
-            if isinstance(health_url, str) and health_url.startswith("https://"):
-                started = time.monotonic()
-                try:
-                    req = URLRequest(
-                        health_url,
-                        headers={"User-Agent": "FrostVPN-Monitor/1.0"},
-                    )
-                    with urlopen(req, timeout=3) as response:
-                        payload = json.loads(response.read(4096).decode("utf-8"))
-                        if (
-                            response.status == 200
-                            and isinstance(payload, dict)
-                            and payload.get("status") in ("ok", "online")
-                        ):
-                            status = "online"
-                        else:
-                            status = "offline"
-                    latency_ms = round((time.monotonic() - started) * 1000)
-                except (HTTPError, TimeoutError, ValueError, OSError):
-                    status = "offline"
-
-            results.append({
-                **region,
-                "status": status,
-                "latency_ms": latency_ms,
-            })
-
-        online = [item for item in results if item["status"] == "online"]
-        configured_count = sum(
-            1 for item in results if item["status"] in ("online", "offline")
-        )
-        data = {
-            "status": "ok",
-            "vpn_tunnel_connected": False,
-            "automatic_failover": "not_available",
-            "recommended_server": online[0]["id"] if online else None,
-            "summary": {
-                "total": len(results),
-                "configured": configured_count,
-                "online": len(online),
-                "offline": sum(1 for item in results if item["status"] == "offline"),
-                "not_configured": sum(
-                    1 for item in results if item["status"] == "not_configured"
-                ),
-            },
-            "servers": results,
-            "checked_at": int(time.time()),
-        }
-        server_status_cache["checked_at"] = now
-        server_status_cache["data"] = data
-        return data
-
+    # Public status is backed by persisted node records. A location is never
+    # reported online until an actual node health integration is connected.
     @api.route("/servers/status", methods=["GET", "OPTIONS"])
     def servers_status():
         if request.method == "OPTIONS":
             return ("", 204)
-        return jsonify(get_server_statuses())
+        with db_connection() as connection:
+            rows = connection.execute("""
+                SELECT code, country_code, country_name, city, flag, region,
+                       status, enabled, priority, updated_at
+                FROM server_nodes
+                WHERE enabled = 1
+                ORDER BY priority ASC, id ASC
+            """).fetchall()
+        servers = [{
+            "id": row["code"],
+            "country_code": row["country_code"],
+            "name": row["country_name"],
+            "city": row["city"],
+            "flag": row["flag"],
+            "region": row["region"],
+            "status": row["status"],
+            "latency_ms": None,
+            "updated_at": row["updated_at"],
+        } for row in rows]
+        return jsonify({
+            "status": "ok",
+            "vpn_tunnel_connected": False,
+            "automatic_failover": "not_available",
+            "recommended_server": None,
+            "summary": {
+                "total": len(servers),
+                "configured": sum(1 for item in servers if item["status"] != "not_configured"),
+                "online": sum(1 for item in servers if item["status"] == "online"),
+                "offline": sum(1 for item in servers if item["status"] == "offline"),
+                "maintenance": sum(1 for item in servers if item["status"] == "maintenance"),
+            },
+            "servers": servers,
+            "checked_at": int(time.time()),
+        })
 
     @api.after_request
     def add_cors_headers(response):
@@ -2535,6 +2511,8 @@ def create_api_app():
         "giveaways": "admin",
         "diagnostics": "admin",
         "audit": "admin",
+        "servers.read": "admin",
+        "servers.write": "deputy_owner",
         "plans.read": "admin",
         "plans.write": "deputy_owner",
         "promos.write": "senior_admin",
@@ -2564,6 +2542,111 @@ def create_api_app():
         if role_level(role) < role_level(minimum):
             return None, (jsonify({"error": "forbidden"}), 403)
         return (user, role), None
+
+    @api.route("/webapp/admin/servers", methods=["GET", "POST", "OPTIONS"])
+    def webapp_admin_servers():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        if request.method == "GET":
+            actor, error = require_role("admin")
+            if error:
+                return error
+            with db_connection() as connection:
+                rows = connection.execute("""
+                    SELECT id, code, country_code, country_name, city, flag, region,
+                           status, enabled, priority, created_at, updated_at
+                    FROM server_nodes ORDER BY priority ASC, id ASC
+                """).fetchall()
+            return jsonify({"servers": [dict(row) for row in rows]}), 200
+
+        actor, error = require_role("deputy_owner")
+        if error:
+            return error
+        body = request.get_json(silent=True) or {}
+        code = body.get("code", "")
+        country_code = body.get("country_code", "")
+        country_name = body.get("country_name", "")
+        city = body.get("city", "")
+        flag = body.get("flag", "🌍")
+        region = body.get("region", "")
+        if (not isinstance(code, str) or not code or len(code) > 32
+                or not all(ch.isalnum() or ch in "-_" for ch in code)):
+            return jsonify({"error": "invalid_server_code"}), 400
+        if (not isinstance(country_code, str) or not country_code.isalpha() or len(country_code) != 2
+                or not isinstance(country_name, str) or not country_name.strip() or len(country_name) > 80
+                or not isinstance(city, str) or len(city) > 80
+                or not isinstance(flag, str) or len(flag) > 16
+                or not isinstance(region, str) or len(region) > 80):
+            return jsonify({"error": "invalid_server_fields"}), 400
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            with db_connection() as connection:
+                cursor = connection.execute("""
+                    INSERT INTO server_nodes
+                        (code, country_code, country_name, city, flag, region, status, enabled, priority, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 'not_configured', 0, 100, ?, ?)
+                """, (code, country_code.upper(), country_name.strip(), city.strip(), flag, region.strip(), now, now))
+                server_id = cursor.lastrowid
+                write_admin_audit(connection, "server.create", server_id, actor[0]["id"], actor[1], {"code": code})
+        except sqlite3.IntegrityError:
+            return jsonify({"error": "server_code_exists"}), 409
+        return jsonify({"ok": True, "id": server_id, "code": code}), 201
+
+    @api.route("/webapp/admin/servers/<int:server_id>", methods=["PATCH", "DELETE", "OPTIONS"])
+    def webapp_admin_server_detail(server_id):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        actor, error = require_role("deputy_owner")
+        if error:
+            return error
+        if request.method == "DELETE":
+            with db_connection() as connection:
+                row = connection.execute("SELECT code FROM server_nodes WHERE id=?", (server_id,)).fetchone()
+                if not row:
+                    return jsonify({"error": "server_not_found"}), 404
+                connection.execute("DELETE FROM server_nodes WHERE id=?", (server_id,))
+                write_admin_audit(connection, "server.delete", server_id, actor[0]["id"], actor[1], {"code": row["code"]})
+            return jsonify({"ok": True}), 200
+
+        body = request.get_json(silent=True) or {}
+        allowed = {"country_name", "city", "flag", "region", "status", "enabled", "priority"}
+        if not body or set(body) - allowed:
+            return jsonify({"error": "invalid_server_fields"}), 400
+        clean = {}
+        for key in ("country_name", "city", "flag", "region"):
+            if key in body:
+                value = body[key]
+                limit = 80 if key != "flag" else 16
+                if not isinstance(value, str) or len(value) > limit or (key == "country_name" and not value.strip()):
+                    return jsonify({"error": "invalid_" + key}), 400
+                clean[key] = value.strip()
+        if "status" in body:
+            if body["status"] not in {"not_configured", "online", "offline", "maintenance"}:
+                return jsonify({"error": "invalid_status"}), 400
+            clean["status"] = body["status"]
+        if "enabled" in body:
+            if not isinstance(body["enabled"], bool):
+                return jsonify({"error": "invalid_enabled"}), 400
+            clean["enabled"] = int(body["enabled"])
+        if "priority" in body:
+            if not isinstance(body["priority"], int) or not 0 <= body["priority"] <= 10000:
+                return jsonify({"error": "invalid_priority"}), 400
+            clean["priority"] = body["priority"]
+        clean["updated_at"] = datetime.now(timezone.utc).isoformat()
+        assignments = ", ".join(f"{key}=?" for key in clean)
+        values = list(clean.values()) + [server_id]
+        with db_connection() as connection:
+            row = connection.execute("SELECT code FROM server_nodes WHERE id=?", (server_id,)).fetchone()
+            if not row:
+                return jsonify({"error": "server_not_found"}), 404
+            connection.execute(f"UPDATE server_nodes SET {assignments} WHERE id=?", values)
+            write_admin_audit(connection, "server.update", server_id, actor[0]["id"], actor[1], {"code": row["code"], "fields": sorted(clean.keys())})
+            updated = connection.execute("""
+                SELECT id, code, country_code, country_name, city, flag, region,
+                       status, enabled, priority, created_at, updated_at
+                FROM server_nodes WHERE id=?
+            """, (server_id,)).fetchone()
+        return jsonify({"ok": True, "server": dict(updated)}), 200
 
     @api.route("/webapp/admin/me", methods=["POST", "OPTIONS"])
     def webapp_admin_me():
