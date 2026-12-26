@@ -548,12 +548,26 @@ async def menu_callback(
         )
     elif section == "commands":
         message = (
-            "📖 <b>КОМАНДЫ БОТА</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "/start — главное меню\n/subscribe — тарифы\n"
-            "/status — состояние сервиса\n/my_subscription — тестовая запись\n"
-            "/cancel_subscription — отключить тестовую запись\n/help — помощь\n\n"
-            "В группах также доступны команды модерации по правам."
+            "📖 <b>КОМАНДЫ БОТА</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            "🏠 <b>Основные</b>\n"
+            "/start — открыть главное меню\n"
+            "/help — справка по боту\n"
+            "/status — состояние сервиса\n\n"
+            "💎 <b>Подписка и тарифы</b>\n"
+            "/subscribe — посмотреть тарифы\n"
+            "/my_subscription — проверить тестовую запись\n"
+            "/cancel_subscription — отменить тестовую запись\n\n"
+            "🧪 <i>Команды подписки работают в демонстрационном режиме. "
+            "VPN-доступ и реальные платежи не активированы.</i>"
         )
+        if query.message is not None:
+            await query.message.reply_text(
+                message,
+                parse_mode=ParseMode.HTML,
+                reply_markup=back_menu_keyboard(),
+            )
+        return
     elif section == "about":
         message = (
             "ℹ️ <b>О FROSTVPN</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
