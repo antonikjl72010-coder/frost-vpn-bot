@@ -148,11 +148,11 @@ def register(app, db, owner_id):
             "Больше новостей и объявлений — в официальном канале FrostVPN."
         ]
         return (
-            "❄️ FROSTVPN · ОФИЦИАЛЬНЫЕ НОВОСТИ\\n\\n"
-            f"{headline}\\n\\n"
-            f"{intro}\\n"
-            f"{topic}\\n\\n"
-            f"{secrets.choice(endings)}\\n\\n"
+            "❄️ FROSTVPN · ОФИЦИАЛЬНЫЕ НОВОСТИ\n\n"
+            f"{headline}\n\n"
+            f"{intro}\n"
+            f"{topic}\n\n"
+            f"{secrets.choice(endings)}\n\n"
             "#FrostVPN"
         )[:3500]
 
@@ -161,7 +161,7 @@ def register(app, db, owner_id):
         topic = " ".join(context.args).strip()
         if not topic or len(topic) > 1200:
             await update.effective_message.reply_text(
-                "Использование: /draftnews тема новости\\n"
+                "Использование: /draftnews тема новости\n"
                 "Например: /draftnews Расскажи о новом интерфейсе FrostVPN"
             )
             return
@@ -174,7 +174,7 @@ def register(app, db, owner_id):
         uid = update.effective_user.id
         token = secrets.token_hex(8)
         context.bot_data.setdefault("admin_channel_news", {})[token] = (uid, msg, chat_id)
-        preview = "📰 Черновик новости FrostVPN (локальный конструктор):\\n\\n" + msg
+        preview = "📰 Черновик новости FrostVPN (локальный конструктор):\n\n" + msg
         await status.edit_text(
             preview,
             reply_markup=K([[B("✅ Опубликовать в канал", callback_data="admnews:yes:"+token),
