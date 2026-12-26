@@ -2974,21 +2974,7 @@ def create_api_app():
 
 
 
-    @api.route("/webapp/admin/me", methods=["POST", "OPTIONS"])
-    def webapp_admin_me():
-        if request.method == "OPTIONS":
-            return ("", 204)
-        user, role = miniapp_actor()
-        if user is None:
-            return jsonify({"error": "invalid_or_expired_init_data"}), 401
-        rank = ADMIN_RANKS.get(role, ADMIN_RANKS["user"])
-        return jsonify({
-            "user_id": user["id"],
-            "role": role,
-            "rank_title": rank["title"],
-            "rank_level": rank["level"],
-            "permissions": permissions_for_role(role),
-        }), 200
+
 
 
 
