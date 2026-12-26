@@ -1817,6 +1817,82 @@ def create_api_app():
             c.execute("UPDATE support_tickets SET reply=?, replied_at=?, status='waiting_user' WHERE id=?", (answer, now, ticket))
         return jsonify(ok=True, status="waiting_user")
 
+    @api.route("/webapp/admin/team/tasks", methods=["POST", "OPTIONS"])
+    def admin_team_tasks():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        auth, error = require_role("owner")
+        if error:
+            return error
+        body = request.get_json(silent=True) or {}
+        action = str(body.get("action", "list")).strip().lower()
+        init_moderation_db()
+        if action == "list":
+            with db_connection() as c:
+                rows = c.execute("""
+                    SELECT completion.user_id, completion.task_id, completion.status,
+                           completion.submitted_at, task.title, task.description,
+                           profile.username, profile.first_name, profile.last_name
+                    FROM admin_task_completions completion
+                    JOIN admin_rank_tasks task ON task.task_id=completion.task_id
+                    LEFT JOIN telegram_profiles profile ON profile.user_id=completion.user_id
+                    WHERE completion.status='pending'
+                    ORDER BY completion.submitted_at ASC
+                    LIMIT 100
+                """).fetchall()
+            return jsonify(tasks=[dict(row) for row in rows])
+
+        if action not in ("approve", "reject"):
+            return jsonify(error="invalid_action"), 400
+        try:
+            target_id = int(body.get("user_id", 0))
+            task_id = int(body.get("task_id", 0))
+        except (TypeError, ValueError):
+            return jsonify(error="invalid_task_reference"), 400
+        if target_id <= 0 or task_id <= 0:
+            return jsonify(error="invalid_task_reference"), 400
+        actor = auth[0]
+        now = datetime.now(timezone.utc).isoformat()
+        status = "approved" if action == "approve" else "rejected"
+        with db_connection() as c:
+            cursor = c.execute("""
+                UPDATE admin_task_completions
+                SET status=?, reviewed_by=?, reviewed_at=?
+                WHERE user_id=? AND task_id=? AND status='pending'
+            """, (status, actor["id"], now, target_id, task_id))
+        if cursor.rowcount != 1:
+            return jsonify(error="pending_task_not_found"), 404
+
+        promoted = evaluate_admin_promotion(target_id) if action == "approve" else None
+        task_title = ""
+        with db_connection() as c:
+            task = c.execute("SELECT title FROM admin_rank_tasks WHERE task_id=?", (task_id,)).fetchone()
+            if task:
+                task_title = task["title"]
+        message = (
+            f"✅ Задание «{task_title}» подтверждено."
+            if action == "approve"
+            else f"↩️ Задание «{task_title}» не подтверждено. Свяжись с владельцем, если нужна обратная связь."
+        )
+        if promoted:
+            message += f"\n🏆 Новый ранг: {promoted}."
+        message_sent = False
+        if BOT_TOKEN:
+            try:
+                payload = {"chat_id": target_id, "text": "❄️ FrostVPN · Результат проверки задания\n\n" + message}
+                req = URLRequest(
+                    "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage",
+                    data=json.dumps(payload).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urlopen(req, timeout=12) as response:
+                    message_sent = bool(json.loads(response.read()).get("ok"))
+            except Exception:
+                message_sent = False
+        return jsonify(ok=True, status=status, promoted=promoted, message_sent=message_sent), 200
+
+
     @api.route("/webapp/admin/news", methods=["POST", "OPTIONS"])
     def admin_news():
         if request.method == "OPTIONS":
