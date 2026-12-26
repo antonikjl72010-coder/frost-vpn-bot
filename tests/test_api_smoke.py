@@ -188,7 +188,7 @@ class FrostVPNApiSmokeTests(unittest.TestCase):
         self.assertTrue(payload["demo_only"])
         self.assertEqual(
             {task["key"] for task in payload["tasks"]},
-            {"daily", "invite_one", "invite_five", "promo", "demo_order"},
+            {"daily", "invite_one", "invite_five", "promo", "demo_order", "streak_seven"},
         )
 
     def test_community_daily_reward_can_only_be_claimed_once(self):
