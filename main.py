@@ -4323,6 +4323,8 @@ def create_api_app():
     from engagement import register as register_engagement
     register_engagement(api, db_connection, verify_telegram_init_data)
 
+    from manual_vless import register as register_manual_vless
+    register_manual_vless(api, db_connection, require_role)
     return api
 
 
