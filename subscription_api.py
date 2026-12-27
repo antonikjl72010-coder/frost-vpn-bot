@@ -7,6 +7,7 @@ servers and do not receive FrostVPN credentials.
 """
 import base64
 import hashlib
+import json
 import hmac
 import os
 import secrets
@@ -158,11 +159,41 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
                     created_at=excluded.created_at,
                     rotated_at=excluded.created_at
             """, (user["id"], token_hash, now.isoformat()))
+        subscription_url = request.url_root.rstrip("/") + "/sub/" + token
+        # Best-effort Telegram delivery; failure does not invalidate the URL.
+        bot_token = os.getenv("BOT_TOKEN", "").strip()
+        notification_sent = False
+        if bot_token:
+            message = (
+                "❄️ FrostVPN · ПЕРСОНАЛЬНАЯ ПОДПИСКА\\n\\n"
+                "Твоя ссылка подписки готова:\\n"
+                + subscription_url
+                + "\\n\\nДобавь её в совместимый VPN-клиент. "
+                "В подписку могут входить сторонние публичные узлы RadarHub: "
+                "они не принадлежат FrostVPN и не контролируются нами. "
+                "Не используй их для чувствительных данных."
+            )
+            try:
+                telegram_request = Request(
+                    "https://api.telegram.org/bot" + bot_token + "/sendMessage",
+                    data=json.dumps({
+                        "chat_id": user["id"], "text": message,
+                        "disable_web_page_preview": True,
+                    }, ensure_ascii=False).encode("utf-8"),
+                    headers={"Content-Type": "application/json"}, method="POST",
+                )
+                with urlopen(telegram_request, timeout=6) as telegram_response:
+                    telegram_result = json.loads(telegram_response.read().decode("utf-8"))
+                notification_sent = bool(telegram_result.get("ok"))
+            except Exception:
+                notification_sent = False
+
         return jsonify({
             "ok": True,
-            "subscription_url": request.url_root.rstrip("/") + "/sub/" + token,
+            "subscription_url": subscription_url,
             "plan": account["plan"] or "free",
             "expires_at": account["expires_at"],
+            "telegram_notification_sent": notification_sent,
         }), 201
 
     @api.route("/sub/<token>", methods=["GET"])
