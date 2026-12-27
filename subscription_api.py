@@ -214,6 +214,8 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
             if error:
                 return Response("Subscription inactive\n", status=403, content_type="text/plain; charset=utf-8")
 
+            from manual_vless import profiles as manual_profiles
+            manual = manual_profiles(connection)
             from xray_adapter import issue_user_vless_uri, VlessProvisioningError
             nodes = connection.execute("""
                 SELECT code, host, port, reality_public_key AS public_key,
@@ -232,7 +234,8 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
                 except VlessProvisioningError:
                     continue
 
-        public_profiles = _load_public_profiles()
+        profiles.extend(p for p in manual if p not in profiles)
+        public_profiles = []
         # Keep FrostVPN-managed profiles first; public third-party profiles follow.
         seen_profiles = set(profiles)
         profiles.extend(profile for profile in public_profiles if profile not in seen_profiles)
