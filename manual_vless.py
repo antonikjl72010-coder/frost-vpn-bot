@@ -7,10 +7,14 @@ from flask import jsonify, request
 def ensure(db):
     db.execute("""CREATE TABLE IF NOT EXISTS manual_vless (
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-        uri TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL DEFAULT 1)""")
+        uri TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL DEFAULT 1, region TEXT NOT NULL DEFAULT 'global')""")
+    if "region" not in {r["name"] for r in db.execute("PRAGMA table_info(manual_vless)")}:
+        db.execute("ALTER TABLE manual_vless ADD COLUMN region TEXT NOT NULL DEFAULT 'global'")
 
-def profiles(db):
+def profiles(db, region=None):
     ensure(db)
+    if region:
+        return [r["uri"] for r in db.execute("SELECT uri FROM manual_vless WHERE enabled=1 AND region=? ORDER BY id", (region,)).fetchall()]
     return [r["uri"] for r in db.execute("SELECT uri FROM manual_vless WHERE enabled=1 ORDER BY id").fetchall()]
 
 def register(api, db_connection, require_role):
@@ -26,6 +30,10 @@ def register(api, db_connection, require_role):
         with db_connection() as db:
             ensure(db)
             if action == "add":
+                region = body.get("region", "global")
+                if not isinstance(region,str) or not 1 <= len(region) <= 32 or not all(c.isascii() and (c.isalnum() or c in "-_") for c in region):
+                    return jsonify(error="invalid_region"), 400
+                region = region.lower()
                 name = body.get("name", "")
                 uri = body.get("uri", "")
                 if not isinstance(name, str) or not name.strip() or len(name)>80 or not isinstance(uri,str) or len(uri)>8192:
@@ -43,7 +51,7 @@ def register(api, db_connection, require_role):
                     return jsonify(error="invalid_vless_uri"), 400
                 import sqlite3
                 try:
-                    db.execute("INSERT INTO manual_vless(name,uri) VALUES(?,?)", (name.strip(),uri))
+                    db.execute("INSERT INTO manual_vless(name,uri,region) VALUES(?,?,?)", (name.strip(),uri,region))
                 except sqlite3.IntegrityError:
                     return jsonify(error="duplicate"), 409
             elif action in ("delete","toggle"):
@@ -57,5 +65,5 @@ def register(api, db_connection, require_role):
                     db.execute("UPDATE manual_vless SET enabled=1-enabled WHERE id=?", (ident,))
             elif action!="list":
                 return jsonify(error="invalid_action"), 400
-            rows=db.execute("SELECT id,name,enabled FROM manual_vless ORDER BY id").fetchall()
+            rows=db.execute("SELECT id,name,enabled,region FROM manual_vless ORDER BY id").fetchall()
             return jsonify(servers=[dict(r) for r in rows])
