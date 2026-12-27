@@ -168,7 +168,7 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
     @api.route("/sub/<token>", methods=["GET"])
     def deliver_subscription(token):
         if not isinstance(token, str) or not 32 <= len(token) <= 128:
-            return Response("Invalid subscription link\\n", status=404, content_type="text/plain; charset=utf-8")
+            return Response("Invalid subscription link\n", status=404, content_type="text/plain; charset=utf-8")
         supplied_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         now = datetime.now(timezone.utc)
         with db_connection() as connection:
@@ -178,10 +178,10 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
             ).fetchall()
             link = next((row for row in rows if hmac.compare_digest(supplied_hash, row["token_hash"])), None)
             if not link:
-                return Response("Subscription not found\\n", status=404, content_type="text/plain; charset=utf-8")
+                return Response("Subscription not found\n", status=404, content_type="text/plain; charset=utf-8")
             account, error = _active_account(connection, link["user_id"], now)
             if error:
-                return Response("Subscription inactive\\n", status=403, content_type="text/plain; charset=utf-8")
+                return Response("Subscription inactive\n", status=403, content_type="text/plain; charset=utf-8")
 
             from xray_adapter import issue_user_vless_uri, VlessProvisioningError
             nodes = connection.execute("""
@@ -206,9 +206,9 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
         seen_profiles = set(profiles)
         profiles.extend(profile for profile in public_profiles if profile not in seen_profiles)
         if not profiles:
-            return Response("No VPN profiles are currently available\\n", status=503, content_type="text/plain; charset=utf-8")
+            return Response("No VPN profiles are currently available\n", status=503, content_type="text/plain; charset=utf-8")
 
-        payload = base64.b64encode(("\\n".join(profiles) + "\\n").encode("utf-8")).decode("ascii")
+        payload = base64.b64encode(("\n".join(profiles) + "\n").encode("utf-8")).decode("ascii")
         response = Response(payload, status=200, content_type="text/plain; charset=utf-8")
         response.headers["Cache-Control"] = "no-store, private"
         response.headers["Profile-Title"] = "FrostVPN"
