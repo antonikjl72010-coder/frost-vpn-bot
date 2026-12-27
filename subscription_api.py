@@ -32,7 +32,7 @@ _SUPPORTED_SCHEMES = (
 
 def _extract_public_profiles(raw_text):
     """Parse a raw or Base64-encoded share-link subscription without executing it."""
-    text = (raw_text or "").lstrip("\\ufeff").strip()
+    text = (raw_text or "").lstrip("\ufeff").strip()
     if not text:
         return []
 
@@ -91,7 +91,8 @@ def _load_public_profiles(force=False):
             _PUBLIC_CACHE["profiles"] = profiles
             return list(profiles)
         except Exception:
-            # Keep the last known good list during a temporary upstream outage.
+            # Cool down failed refreshes and keep the last known good list.
+            _PUBLIC_CACHE["checked_at"] = now
             if _PUBLIC_CACHE["profiles"]:
                 return list(_PUBLIC_CACHE["profiles"])
             return []
@@ -202,7 +203,8 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
 
         public_profiles = _load_public_profiles()
         # Keep FrostVPN-managed profiles first; public third-party profiles follow.
-        profiles.extend(profile for profile in public_profiles if profile not in set(profiles))
+        seen_profiles = set(profiles)
+        profiles.extend(profile for profile in public_profiles if profile not in seen_profiles)
         if not profiles:
             return Response("No VPN profiles are currently available\\n", status=503, content_type="text/plain; charset=utf-8")
 
