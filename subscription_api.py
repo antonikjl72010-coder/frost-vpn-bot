@@ -1,16 +1,100 @@
-"""Public subscription links for FrostVPN client apps.
+"""FrostVPN subscription links with operator-owned and external public profiles.
 
-The opaque subscription token is stored only as a SHA-256 hash. The public
-endpoint returns a standard base64-encoded subscription body; it does not
-create VPN servers or activate accounts.
+The opaque subscription token is stored only as a SHA-256 hash. External
+profiles are imported from one fixed public source and are clearly identified
+as third-party by response metadata; they are not provisioned as FrostVPN
+servers and do not receive FrostVPN credentials.
 """
 import base64
 import hashlib
 import hmac
+import os
 import secrets
+import threading
+import time
 from datetime import datetime, timezone
+from urllib.request import Request, urlopen
 
 from flask import jsonify, request, Response
+
+
+PUBLIC_SOURCE_URL = "https://radarhub.top/v2ray.txt"
+PUBLIC_SOURCE_MAX_BYTES = 512 * 1024
+PUBLIC_PROFILE_LIMIT = 250
+PUBLIC_CACHE_TTL_SECONDS = 300
+_PUBLIC_CACHE = {"checked_at": 0.0, "profiles": []}
+_PUBLIC_CACHE_LOCK = threading.Lock()
+_SUPPORTED_SCHEMES = (
+    "vless://", "vmess://", "ss://", "shadowsocks://",
+    "hysteria2://", "hy2://", "trojan://", "tuic://",
+)
+
+
+def _extract_public_profiles(raw_text):
+    """Parse a raw or Base64-encoded share-link subscription without executing it."""
+    text = (raw_text or "").lstrip("\\ufeff").strip()
+    if not text:
+        return []
+
+    lines = text.splitlines()
+    if not any(line.strip().lower().startswith(_SUPPORTED_SCHEMES) for line in lines):
+        compact = "".join(text.split())
+        try:
+            decoded = base64.b64decode(compact, validate=True).decode("utf-8-sig", errors="replace")
+            if any(line.strip().lower().startswith(_SUPPORTED_SCHEMES) for line in decoded.splitlines()):
+                lines = decoded.splitlines()
+        except Exception:
+            pass
+
+    profiles = []
+    seen = set()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or len(line) > 8192:
+            continue
+        if not line.lower().startswith(_SUPPORTED_SCHEMES):
+            continue
+        if line in seen:
+            continue
+        seen.add(line)
+        profiles.append(line)
+        if len(profiles) >= PUBLIC_PROFILE_LIMIT:
+            break
+    return profiles
+
+
+def _load_public_profiles(force=False):
+    """Fetch RadarHub profiles with bounded response size and stale-cache fallback."""
+    if os.getenv("FROST_PUBLIC_NODES_ENABLED", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return []
+
+    now = time.time()
+    with _PUBLIC_CACHE_LOCK:
+        if not force and now - _PUBLIC_CACHE["checked_at"] < PUBLIC_CACHE_TTL_SECONDS:
+            return list(_PUBLIC_CACHE["profiles"])
+
+        try:
+            req = Request(
+                PUBLIC_SOURCE_URL,
+                headers={"User-Agent": "FrostVPN-Subscription/1.0", "Accept": "text/plain"},
+                method="GET",
+            )
+            with urlopen(req, timeout=8) as response:
+                raw = response.read(PUBLIC_SOURCE_MAX_BYTES + 1)
+            if len(raw) > PUBLIC_SOURCE_MAX_BYTES:
+                raise ValueError("public_subscription_too_large")
+            text = raw.decode("utf-8-sig", errors="replace")
+            profiles = _extract_public_profiles(text)
+            if not profiles:
+                raise ValueError("public_subscription_has_no_supported_profiles")
+            _PUBLIC_CACHE["checked_at"] = now
+            _PUBLIC_CACHE["profiles"] = profiles
+            return list(profiles)
+        except Exception:
+            # Keep the last known good list during a temporary upstream outage.
+            if _PUBLIC_CACHE["profiles"]:
+                return list(_PUBLIC_CACHE["profiles"])
+            return []
 
 
 def ensure_subscription_links_schema(connection):
@@ -83,7 +167,7 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
     @api.route("/sub/<token>", methods=["GET"])
     def deliver_subscription(token):
         if not isinstance(token, str) or not 32 <= len(token) <= 128:
-            return Response("Invalid subscription link\n", status=404, content_type="text/plain; charset=utf-8")
+            return Response("Invalid subscription link\\n", status=404, content_type="text/plain; charset=utf-8")
         supplied_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         now = datetime.now(timezone.utc)
         with db_connection() as connection:
@@ -93,10 +177,10 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
             ).fetchall()
             link = next((row for row in rows if hmac.compare_digest(supplied_hash, row["token_hash"])), None)
             if not link:
-                return Response("Subscription not found\n", status=404, content_type="text/plain; charset=utf-8")
+                return Response("Subscription not found\\n", status=404, content_type="text/plain; charset=utf-8")
             account, error = _active_account(connection, link["user_id"], now)
             if error:
-                return Response("Subscription inactive\n", status=403, content_type="text/plain; charset=utf-8")
+                return Response("Subscription inactive\\n", status=403, content_type="text/plain; charset=utf-8")
 
             from xray_adapter import issue_user_vless_uri, VlessProvisioningError
             nodes = connection.execute("""
@@ -116,11 +200,18 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
                 except VlessProvisioningError:
                     continue
 
+        public_profiles = _load_public_profiles()
+        # Keep FrostVPN-managed profiles first; public third-party profiles follow.
+        profiles.extend(profile for profile in public_profiles if profile not in set(profiles))
         if not profiles:
-            return Response("No configured VPN servers available\n", status=503, content_type="text/plain; charset=utf-8")
-        payload = base64.b64encode(("\n".join(profiles) + "\n").encode("utf-8")).decode("ascii")
+            return Response("No VPN profiles are currently available\\n", status=503, content_type="text/plain; charset=utf-8")
+
+        payload = base64.b64encode(("\\n".join(profiles) + "\\n").encode("utf-8")).decode("ascii")
         response = Response(payload, status=200, content_type="text/plain; charset=utf-8")
         response.headers["Cache-Control"] = "no-store, private"
         response.headers["Profile-Title"] = "FrostVPN"
+        response.headers["Profile-Update-Interval"] = "6"
         response.headers["Subscription-Userinfo"] = "upload=0; download=0; total=0; expire=0"
+        response.headers["X-FrostVPN-Public-Nodes"] = str(len(public_profiles))
+        response.headers["Announce"] = "В подписке присутствуют сторонние публичные узлы; они не принадлежат FrostVPN и не контролируются FrostVPN."
         return response
