@@ -2,11 +2,12 @@
 
 import os
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
 import time
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, unquote
 from urllib.request import Request as URLRequest, urlopen
 from urllib.error import HTTPError
 from html import escape
@@ -1307,6 +1308,118 @@ def create_api_app():
 
     # Public status is backed by persisted node records. A location is never
     # reported online until an actual node health integration is connected.
+    # Public third-party node directory. These entries are never written to
+    # server_nodes and are never treated as FrostVPN-owned infrastructure.
+    public_nodes_cache = {"checked_at": 0, "data": None}
+    public_subscription_url = "https://radarhub.top/v2ray.txt"
+    public_country_map = [
+        ("germany", "de", "Германия", "🇩🇪"), ("deutschland", "de", "Германия", "🇩🇪"),
+        ("netherlands", "nl", "Нидерланды", "🇳🇱"), ("holland", "nl", "Нидерланды", "🇳🇱"),
+        ("united kingdom", "gb", "Великобритания", "🇬🇧"), ("uk", "gb", "Великобритания", "🇬🇧"),
+        ("france", "fr", "Франция", "🇫🇷"), ("italy", "it", "Италия", "🇮🇹"),
+        ("poland", "pl", "Польша", "🇵🇱"), ("switzerland", "ch", "Швейцария", "🇨🇭"),
+        ("belgium", "be", "Бельгия", "🇧🇪"), ("austria", "at", "Австрия", "🇦🇹"),
+        ("lithuania", "lt", "Литва", "🇱🇹"), ("finland", "fi", "Финляндия", "🇫🇮"),
+        ("sweden", "se", "Швеция", "🇸🇪"), ("norway", "no", "Норвегия", "🇳🇴"),
+        ("united states", "us", "США", "🇺🇸"), ("usa", "us", "США", "🇺🇸"),
+        ("canada", "ca", "Канада", "🇨🇦"), ("japan", "jp", "Япония", "🇯🇵"),
+        ("singapore", "sg", "Сингапур", "🇸🇬"), ("spain", "es", "Испания", "🇪🇸"),
+        ("czech", "cz", "Чехия", "🇨🇿"), ("romania", "ro", "Румыния", "🇷🇴"),
+        ("ukraine", "ua", "Украина", "🇺🇦"), ("turkey", "tr", "Турция", "🇹🇷"),
+        ("latvia", "lv", "Латвия", "🇱🇻"), ("estonia", "ee", "Эстония", "🇪🇪"),
+        ("denmark", "dk", "Дания", "🇩🇰"), ("portugal", "pt", "Португалия", "🇵🇹"),
+        ("ireland", "ie", "Ирландия", "🇮🇪"),
+    ]
+
+    def get_public_region_catalog():
+        now = time.time()
+        cached = public_nodes_cache["data"]
+        if cached and now - public_nodes_cache["checked_at"] < 600:
+            return cached
+
+        try:
+            request_headers = {"User-Agent": "FrostVPN-PublicCatalog/1.0"}
+            remote_request = URLRequest(public_subscription_url, headers=request_headers)
+            with urlopen(remote_request, timeout=8) as response:
+                raw_text = response.read(512 * 1024).decode("utf-8", errors="replace")
+        except Exception:
+            if cached:
+                return {**cached, "stale": True}
+            raise
+
+        countries = {}
+        protocols = {}
+        total = 0
+
+        for raw_line in raw_text.splitlines():
+            line = raw_line.strip().replace("\\://", "://")
+            if not line or "://" not in line:
+                continue
+
+            scheme = line.split("://", 1)[0].lower()
+            if scheme not in {"vmess", "vless", "ss", "shadowsocks", "hysteria2", "hy2", "trojan", "tuic"}:
+                continue
+
+            total += 1
+            protocol_name = "Shadowsocks" if scheme in {"ss", "shadowsocks"} else (
+                "Hysteria2" if scheme in {"hysteria2", "hy2"} else scheme.upper()
+            )
+            protocols[protocol_name] = protocols.get(protocol_name, 0) + 1
+
+            label = unquote(line.split("#", 1)[1]) if "#" in line else ""
+            if scheme == "vmess":
+                try:
+                    encoded = line.split("://", 1)[1].split("#", 1)[0]
+                    encoded += "=" * (-len(encoded) % 4)
+                    decoded = base64.b64decode(encoded).decode("utf-8", errors="replace")
+                    config = json.loads(decoded)
+                    label = str(config.get("ps") or config.get("name") or label)
+                except Exception:
+                    pass
+
+            lowered_label = label.lower()
+            matched = next((item for item in public_country_map if item[0] in lowered_label), None)
+            if matched:
+                _, code, country_name, flag = matched
+                entry = countries.setdefault(code, {
+                    "country_code": code, "name": country_name, "flag": flag,
+                    "count": 0, "protocols": {}
+                })
+                entry["count"] += 1
+                entry["protocols"][protocol_name] = entry["protocols"].get(protocol_name, 0) + 1
+
+        result = {
+            "status": "ok",
+            "source": "RadarHub",
+            "source_url": public_subscription_url,
+            "total_nodes": total,
+            "classified_nodes": sum(item["count"] for item in countries.values()),
+            "protocols": protocols,
+            "regions": sorted(countries.values(), key=lambda item: (-item["count"], item["name"])),
+            "supported_clients": ["v2rayN", "v2rayNG", "Shadowrocket", "NekoBox", "Hiddify", "Karing", "sing-box"],
+            "updated_at": int(now),
+            "stale": False,
+            "notice": "Сторонние публичные узлы. Не принадлежат FrostVPN и не входят в платные тарифы."
+        }
+        public_nodes_cache["checked_at"] = now
+        public_nodes_cache["data"] = result
+        return result
+
+    @api.route("/public-regions", methods=["GET", "OPTIONS"])
+    def public_regions():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        try:
+            return jsonify(get_public_region_catalog())
+        except Exception:
+            api.logger.exception("RadarHub public region catalog is unavailable")
+            return jsonify({
+                "status": "unavailable",
+                "source": "RadarHub",
+                "source_url": public_subscription_url,
+                "message": "Источник временно недоступен. Попробуй обновить позже."
+            }), 502
+
     @api.route("/servers/status", methods=["GET", "OPTIONS"])
     def servers_status():
         if request.method == "OPTIONS":
