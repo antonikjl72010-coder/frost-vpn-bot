@@ -215,7 +215,10 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
                 return Response("Subscription inactive\n", status=403, content_type="text/plain; charset=utf-8")
 
             from manual_vless import profiles as manual_profiles
-            manual = manual_profiles(connection)
+            region = request.args.get("region", "").strip().lower()
+            if region and (len(region)>32 or not all(c.isascii() and (c.isalnum() or c in "-_") for c in region)):
+                return Response("Invalid region\n", status=400, content_type="text/plain; charset=utf-8")
+            manual = manual_profiles(connection, region or None)
             from xray_adapter import issue_user_vless_uri, VlessProvisioningError
             nodes = connection.execute("""
                 SELECT code, host, port, reality_public_key AS public_key,
@@ -228,7 +231,7 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
                 ORDER BY priority ASC, id ASC
             """).fetchall()
             profiles = []
-            for node in nodes:
+            for node in (nodes if not region else []):
                 try:
                     profiles.append(issue_user_vless_uri(connection, link["user_id"], dict(node), now))
                 except VlessProvisioningError:
@@ -248,6 +251,5 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
         response.headers["Profile-Title"] = "FrostVPN"
         response.headers["Profile-Update-Interval"] = "6"
         response.headers["Subscription-Userinfo"] = "upload=0; download=0; total=0; expire=0"
-        response.headers["X-FrostVPN-Public-Nodes"] = str(len(public_profiles))
         response.headers["Announce"] = "FrostVPN"
         return response
