@@ -165,10 +165,10 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
         notification_sent = False
         if bot_token:
             message = (
-                "❄️ FrostVPN · ПЕРСОНАЛЬНАЯ ПОДПИСКА\\n\\n"
-                "Твоя ссылка подписки готова:\\n"
+                "❄️ FrostVPN · ПЕРСОНАЛЬНАЯ ПОДПИСКА\n\n"
+                "Твоя ссылка подписки готова:\n"
                 + subscription_url
-                + "\\n\\nДобавь её в совместимый VPN-клиент. "
+                + "\n\nДобавь её в совместимый VPN-клиент. "
                 "В подписку могут входить сторонние публичные узлы RadarHub: "
                 "они не принадлежат FrostVPN и не контролируются нами. "
                 "Не используй их для чувствительных данных."
