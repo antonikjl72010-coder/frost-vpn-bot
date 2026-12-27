@@ -169,9 +169,7 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
                 "Твоя ссылка подписки готова:\n"
                 + subscription_url
                 + "\n\nДобавь её в совместимый VPN-клиент. "
-                "В подписке доступны только добавленные администратором узлы. "
-                ""
-                ""
+                "Доступные конфигурации зависят от настроек администратора."
             )
             try:
                 telegram_request = Request(
@@ -188,8 +186,13 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
             except Exception:
                 notification_sent = False
 
+        with db_connection() as connection:
+            from manual_vless import ensure
+            ensure(connection)
+            regions = [row["region"] for row in connection.execute("SELECT DISTINCT region FROM manual_vless WHERE enabled=1 ORDER BY region")]
         return jsonify({
             "ok": True,
+            "regions": regions,
             "subscription_url": subscription_url,
             "plan": account["plan"] or "free",
             "expires_at": account["expires_at"],
