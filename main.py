@@ -1399,7 +1399,7 @@ def create_api_app():
             "supported_clients": ["v2rayN", "v2rayNG", "Shadowrocket", "NekoBox", "Hiddify", "Karing", "sing-box"],
             "updated_at": int(now),
             "stale": False,
-            "notice": "Сторонние публичные узлы. Не принадлежат FrostVPN и не входят в платные тарифы."
+            "notice": "Сторонние публичные узлы RadarHub добавляются в выдаваемые подписки при доступности источника. Не принадлежат FrostVPN, не управляются и не проверяются FrostVPN."
         }
         public_nodes_cache["checked_at"] = now
         public_nodes_cache["data"] = result
