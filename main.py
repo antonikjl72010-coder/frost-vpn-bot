@@ -26,6 +26,7 @@ from telegram.constants import ParseMode
 from telegram import ChatPermissions
 from telegram.ext import MessageHandler, filters
 from flask import Flask, jsonify, request
+from werkzeug.middleware.proxy_fix import ProxyFix
 from changelog import get_changelog
 from telegram.ext import (
     Application,
@@ -1155,6 +1156,9 @@ def verify_telegram_init_data(init_data: str):
 def create_api_app():
     """Create the HTTP API used by the FrostVPN Mini App."""
     api = Flask(__name__)
+    # Bot-Hosting terminates HTTPS at its trusted edge and forwards X-Forwarded-Proto.
+    # Trust exactly one proxy hop so generated absolute URLs use https://.
+    api.wsgi_app = ProxyFix(api.wsgi_app, x_proto=1)
 
     def effective_node_status(row, now_utc=None):
         """Treat stale heartbeats as offline consistently in admin and public views."""
