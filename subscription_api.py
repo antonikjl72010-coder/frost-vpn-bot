@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 from flask import jsonify, request, Response
 
 
-PUBLIC_SOURCE_URL = "https://radarhub.top/v2ray.txt"
+PUBLIC_SOURCE_URL = ""
 PUBLIC_SOURCE_MAX_BYTES = 512 * 1024
 PUBLIC_PROFILE_LIMIT = 250
 PUBLIC_CACHE_TTL_SECONDS = 300
@@ -66,7 +66,7 @@ def _extract_public_profiles(raw_text):
 
 def _load_public_profiles(force=False):
     """Fetch RadarHub profiles with bounded response size and stale-cache fallback."""
-    if os.getenv("FROST_PUBLIC_NODES_ENABLED", "1").strip().lower() in {"0", "false", "no", "off"}:
+    if True:  # Third-party nodes disabled; only operator-managed profiles are served.
         return []
 
     now = time.time()
@@ -169,9 +169,9 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
                 "Твоя ссылка подписки готова:\n"
                 + subscription_url
                 + "\n\nДобавь её в совместимый VPN-клиент. "
-                "В подписку могут входить сторонние публичные узлы RadarHub: "
-                "они не принадлежат FrostVPN и не контролируются нами. "
-                "Не используй их для чувствительных данных."
+                "В подписке доступны только добавленные администратором узлы. "
+                ""
+                ""
             )
             try:
                 telegram_request = Request(
@@ -246,5 +246,5 @@ def register_subscription_routes(api, db_connection, verify_telegram_init_data):
         response.headers["Profile-Update-Interval"] = "6"
         response.headers["Subscription-Userinfo"] = "upload=0; download=0; total=0; expire=0"
         response.headers["X-FrostVPN-Public-Nodes"] = str(len(public_profiles))
-        response.headers["Announce"] = "В подписке присутствуют сторонние публичные узлы; они не принадлежат FrostVPN и не контролируются FrostVPN."
+        response.headers["Announce"] = "FrostVPN"
         return response
